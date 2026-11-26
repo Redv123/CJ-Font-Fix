@@ -1,4 +1,4 @@
-import { currentSiteDomain, getSiteOverride, initializeSiteDomain, sanitizeSiteOverrides } from "../settings/site-overrides";
+import { currentSiteDomain, getSiteOverride, initializeSiteDomain } from "../settings/site-overrides";
 import { FallbackController } from "../fallback/controller";
 import { ManagedStyles } from "../fallback/managed-styles";
 import { MixedLanguage } from "../fallback/mixed-language";
@@ -34,6 +34,7 @@ function startContentApplication(): void {
   const fontStackRules = managedStyles.rules;
 
   let settings: Settings = { ...DEFAULTS };
+  let storedSettings: Record<string, unknown> = {};
   let detection: ExtendedDetection = { htmlLang: "", detectedLanguage: "", reliable: false, variant: null, reason: "" };
   let debounceTimer = 0;
   let lastRunAt = 0;
@@ -213,7 +214,8 @@ function startContentApplication(): void {
   // Settings and messages are intentionally wired here: they change both the
   // observer lifecycle and the next language/style run.
   async function loadSettings() {
-    settings = settingsFromStorage(await chrome.storage.sync.get(SETTINGS_STORAGE_KEYS));
+    storedSettings = await chrome.storage.sync.get(SETTINGS_STORAGE_KEYS);
+    settings = settingsFromStorage(storedSettings);
   }
 
   async function loadInstalledFonts(): Promise<void> {
@@ -277,17 +279,17 @@ function startContentApplication(): void {
 
   chrome.storage.onChanged.addListener(async (changes, area) => {
     if (area !== "sync") return;
+    // Re-derive from raw stored values, as the initial load does. Derived
+    // fields such as trustWindowsFonts must not feed back into the next change.
+    for (const [key, { newValue }] of Object.entries(changes)) {
+      if (!SETTINGS_STORAGE_KEYS.includes(key)) continue;
+      if (newValue === undefined) delete storedSettings[key];
+      else storedSettings[key] = newValue;
+    }
     const changedKeys = Object.keys(changes).filter((key) => key in DEFAULTS);
     if (!changedKeys.length) return;
     const previousSiteChoice = getSiteOverride(settings);
-    for (const [key, change] of Object.entries(changes)) {
-      if (!(key in DEFAULTS)) continue;
-      const settingKey = key as keyof Settings;
-      const value = change.newValue === undefined ? DEFAULTS[settingKey] : change.newValue;
-      (settings as unknown as Record<string, unknown>)[key] = value;
-    }
-    settings.siteOverrides = sanitizeSiteOverrides(settings.siteOverrides, true);
-    settings.siteDomainOverrides = sanitizeSiteOverrides(settings.siteDomainOverrides);
+    settings = settingsFromStorage(storedSettings);
     // Keep the maps current so deleting a hostname exception later inherits
     // the newest domain choice, without rescanning unrelated pages now.
     if (changedKeys.every((key) => key === "siteOverrides" || key === "siteDomainOverrides") &&
