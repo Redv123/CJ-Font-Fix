@@ -139,6 +139,9 @@ export class PageObserver {
     if (mutation.attributeName === "style" && managedTarget) {
       managedStyles.captureInlineMutation(managedTarget);
     }
+    // Animations rewrite inline transforms every frame. Only a declaration
+    // that can change font-family, directly or through a variable, needs work.
+    if (mutation.attributeName === "style" && !this.styleCanAffectFontFamily(mutation)) return false;
     if (this.containsGlobalStyleNode(mutation.target)) {
       fontSupport.markMetadataDirty();
       updates.requestFullScan();
@@ -327,6 +330,11 @@ export class PageObserver {
     return false;
   }
 
+  private styleCanAffectFontFamily(mutation: MutationRecord): boolean {
+    const current = mutation.target instanceof Element ? mutation.target.getAttribute("style") : null;
+    return [mutation.oldValue, current].some((value) => /font|--|\ball\s*:/i.test(value || ""));
+  }
+
   private targetElement(node: Node): Element | null {
     if (node.nodeType === Node.TEXT_NODE) return node.parentElement;
     if (node instanceof Element) return node;
@@ -363,6 +371,7 @@ export class PageObserver {
       characterData: true,
       characterDataOldValue: true,
       attributes: true,
+      attributeOldValue: true,
       attributeFilter: ["lang", "class", "style", "hidden", "placeholder", "value", "rel", "href", "media", "disabled", "role"]
     };
   }

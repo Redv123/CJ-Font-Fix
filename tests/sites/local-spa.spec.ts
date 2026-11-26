@@ -923,6 +923,50 @@ test("rescans after a dynamically inserted stylesheet finishes loading", async (
   }
 });
 
+test("follows inline font and variable changes while ignoring transform animation", async () => {
+  await worker.evaluate(async () => {
+    await chrome.storage.sync.clear();
+    await chrome.storage.sync.set({ fontSC: "CJ Test Sans", fontSCSerif: "CJ Test Serif",
+      preserveWebsiteFonts: false, dynamicDetection: true, simpleMode: false,
+      siteOverrides: { "fixture.test": "sc" } });
+  });
+  const page = await context.newPage();
+  try {
+    await page.route("https://fixture.test/inline-style", (route) => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<html><head><style>#by-variable { font-family: var(--site-font, sans-serif); }</style></head>
+        <body><main><div id="carousel"><p id="direct">${CHINESE}</p></div>
+        <div id="themed"><p id="by-variable">${CHINESE}</p></div></main></body></html>`
+    }));
+    await page.goto("https://fixture.test/inline-style");
+    await page.bringToFront();
+    const family = (selector: string) => page.locator(selector).evaluate((element) => getComputedStyle(element).fontFamily);
+    await expect.poll(() => family("#direct")).toContain("CJ Test Sans");
+    await expect.poll(() => family("#by-variable")).toContain("CJ Test Sans");
+
+    await page.evaluate(async () => {
+      const carousel = document.querySelector<HTMLElement>("#carousel")!;
+      for (let frame = 0; frame < 20; frame++) {
+        carousel.style.transform = `translateX(${frame}px)`;
+        await new Promise(requestAnimationFrame);
+      }
+    });
+    // A later transform-only write must not hide the font change made with it.
+    await page.evaluate(() => {
+      const carousel = document.querySelector<HTMLElement>("#carousel")!;
+      carousel.style.fontFamily = "serif";
+      carousel.style.transform = "translateX(0px)";
+    });
+    await expect.poll(() => family("#direct")).toContain("CJ Test Serif");
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>("#themed")!.style.setProperty("--site-font", "serif");
+    });
+    await expect.poll(() => family("#by-variable")).toContain("CJ Test Serif");
+  } finally {
+    await page.close();
+  }
+});
+
 test("ignores excluded attribute churn while retaining ancestor fonts and embedded stylesheet updates", async () => {
   await worker.evaluate(async () => {
     await chrome.storage.sync.clear();
