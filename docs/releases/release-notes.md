@@ -2,6 +2,8 @@
 
 ## Changes
 
+- Fixed already displayed text briefly reverting to its original font when long streamed answers rebuild their contents or replace individual text elements within retained paragraphs.
+
 - Fixed web fonts declaring only a few Chinese or Japanese characters preventing fallback correction for other text, while preserving the characters supplied by small logo fonts.
 - Delete all site settings now offers Undo instead of a browser confirmation dialog.
 - Add and edit website language settings inline, with edit/delete icons and updates that keep other language groups stable.

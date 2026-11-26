@@ -43,7 +43,7 @@ The popup layout cases load the built extension's `popup.html`, let its entry in
 
 ### Regression evidence
 
-For a reported interaction, reproduce its DOM shape and update sequence: direct text, text alongside links/emoji, and a prebuilt subtree are different cases. For a specific regression, show that the corresponding check fails before the fix and passes after it; keep expected results independent of the extension's generated markers. Review this match between the reported behavior, fixture, and assertion.
+For a reported interaction, reproduce its DOM shape and update sequence: direct text, text alongside links/emoji, and a prebuilt subtree are different cases. For streamed answers, cover both entire-content rewrites and individual inline-owner replacements within retained paragraphs. Rebuild a long response beyond the immediate-update budget and sample already displayed prose through repeated updates; a short insertion or settled result does not cover this case. For a specific regression, show that the corresponding check fails before the fix and passes after it; keep expected results independent of the extension's generated markers. Review this match between the reported behavior, fixture, and assertion.
 
 For first-visible-frame claims, start sampling before the action, identify the website's own text, and require its text-owner rectangles to intersect the viewport. Record the number of visible samples and any initial interval with the wrong stack. Computed `font-family` establishes CSS state; a claim about actual glyph selection also needs Rendered Fonts evidence. A settled screenshot alone does not establish the absence of a transient switch.
 

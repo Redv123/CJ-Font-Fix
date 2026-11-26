@@ -100,3 +100,186 @@ describe("managed style self-write suppression", () => {
     expect(styles.isSelfMutation(second)).toBe(false);
   });
 });
+
+describe("removed-subtree cleanup and replacement bridging", () => {
+  function domHarness() {
+    class TestNode {
+      parentElement: TestHTMLElement | null = null;
+      children: TestElement[] = [];
+      isConnected = true;
+      excluded = false;
+      private root: TestNode | object | null = null;
+      getRootNode(): unknown {
+        return this.root ?? doc;
+      }
+      setRoot(root: TestNode | object): void {
+        this.root = root;
+      }
+    }
+    class TestShadowRoot extends TestNode {
+      host: TestElement;
+      constructor(host: unknown) {
+        super();
+        this.host = host as TestElement;
+      }
+    }
+    class TestElement extends TestNode {
+      shadowRoot: TestShadowRoot | null = null;
+      closest(selector: string): TestElement | null {
+        void selector;
+        let current: TestElement | null = this;
+        while (current) {
+          if (current.excluded) return current;
+          current = current.parentElement;
+        }
+        return null;
+      }
+      contains(other: TestNode | null): boolean {
+        let current: TestNode | null = other;
+        while (current) {
+          if (current === this) return true;
+          current = current.parentElement;
+        }
+        return false;
+      }
+    }
+    class TestHTMLElement extends TestElement {
+      private readonly properties = new Map<string, { value: string; priority: string }>();
+      style = {
+        setProperty: (key: string, value: string, priority = "") => this.properties.set(key, { value, priority }),
+        getPropertyValue: (key: string) => this.properties.get(key)?.value || "",
+        getPropertyPriority: (key: string) => this.properties.get(key)?.priority || "",
+        removeProperty: (key: string) => this.properties.delete(key)
+      };
+      setAttribute = vi.fn();
+      removeAttribute = vi.fn();
+    }
+
+    const body = new TestHTMLElement();
+    const doc = {
+      body,
+      createTreeWalker(root: TestNode) {
+        const list: TestElement[] = [];
+        const walk = (node: TestNode): void => {
+          for (const child of node.children) {
+            list.push(child);
+            walk(child);
+          }
+        };
+        walk(root);
+        let index = 0;
+        return { nextNode: () => list[index++] ?? null };
+      }
+    };
+
+    vi.stubGlobal("Node", TestNode);
+    vi.stubGlobal("Element", TestElement);
+    vi.stubGlobal("HTMLElement", TestHTMLElement);
+    vi.stubGlobal("ShadowRoot", TestShadowRoot);
+    vi.stubGlobal("NodeFilter", { SHOW_ELEMENT: 1 });
+    vi.stubGlobal("document", doc);
+
+    const createEl = (parent: TestHTMLElement | HTMLElement | null = body, connected = true): HTMLElement => {
+      const el = new TestHTMLElement();
+      el.isConnected = connected;
+      if (parent) {
+        const parentEl = parent as unknown as TestHTMLElement;
+        el.parentElement = parentEl;
+        parentEl.children.push(el);
+      }
+      return el as unknown as HTMLElement;
+    };
+
+    return { body: body as unknown as HTMLElement, TestShadowRoot, createEl };
+  }
+
+  it("reuses a uniform detached stack and clears replacement on conflicting or connected removals", () => {
+    const { createEl } = domHarness();
+    const styles = new ManagedStyles();
+    const container = createEl(null, false);
+    const first = createEl(container, false);
+    const second = createEl(container, false);
+    apply(styles, first, false);
+    apply(styles, second, false);
+
+    const uniform = styles.releaseRemovedSubtrees([container] as unknown as NodeList);
+    expect(uniform.released).toBe(true);
+    expect(uniform.replacement).toMatchObject({
+      variant: "sc",
+      fallback: "Test SC",
+      appliedValue: '"Test SC", sans-serif'
+    });
+    expect(styles.has(first)).toBe(false);
+    expect(styles.has(second)).toBe(false);
+
+    styles.commit({
+      element: first, variant: "sc", fallback: "Test SC",
+      appliedValue: '"Test SC", sans-serif', inlineFallback: false,
+      originalInlineValue: "", originalInlinePriority: ""
+    });
+    styles.commit({
+      element: second, variant: "jp", fallback: "Test JP",
+      appliedValue: '"Test JP", sans-serif', inlineFallback: false,
+      originalInlineValue: "", originalInlinePriority: ""
+    });
+    const conflicting = styles.releaseRemovedSubtrees([container] as unknown as NodeList);
+    expect(conflicting.released).toBe(true);
+    expect(conflicting.replacement).toBeUndefined();
+    expect(styles.has(first)).toBe(false);
+    expect(styles.has(second)).toBe(false);
+
+    const moved = createEl(null, true);
+    apply(styles, moved, false);
+    const connected = styles.releaseRemovedSubtrees([moved] as unknown as NodeList);
+    expect(connected.released).toBe(true);
+    expect(connected.replacement).toBeUndefined();
+    expect(styles.has(moved)).toBe(false);
+  });
+
+  it("bridges eligible replacements and skips excluded, disconnected, or managed targets", () => {
+    const { body, TestShadowRoot, createEl } = domHarness();
+    const styles = new ManagedStyles();
+    const replacement = {
+      variant: "sc" as const,
+      appliedValue: '"Test SC", sans-serif',
+      inlineFallback: false,
+      originalInlineValue: "",
+      originalInlinePriority: "",
+      groupValue: '"Test SC", sans-serif',
+      fallback: "Test SC"
+    };
+
+    const excluded = createEl();
+    (excluded as unknown as { excluded: boolean }).excluded = true;
+    styles.preserveReplacementFont(excluded as unknown as Node, replacement);
+    expect(styles.has(excluded)).toBe(false);
+
+    const detached = createEl(null, false);
+    styles.preserveReplacementFont(detached as unknown as Node, replacement);
+    expect(styles.has(detached)).toBe(false);
+
+    const alreadyManaged = createEl();
+    apply(styles, alreadyManaged, false);
+    styles.preserveReplacementFont(alreadyManaged as unknown as Node, { ...replacement, fallback: "Other" });
+    expect(styles.get(alreadyManaged)?.fallback).toBe("Test SC");
+
+    const lightTarget = createEl();
+    styles.preserveReplacementFont(lightTarget as unknown as Node, replacement);
+    expect(styles.get(lightTarget)).toMatchObject({
+      variant: "sc",
+      appliedValue: '"Test SC", sans-serif',
+      fallback: "Test SC",
+      inlineFallback: false
+    });
+
+    const host = createEl();
+    const shadowRoot = new TestShadowRoot(host);
+    const shadowTarget = createEl(null, true);
+    (shadowTarget as unknown as { setRoot(root: object): void }).setRoot(shadowRoot);
+    void body;
+    styles.preserveReplacementFont(shadowTarget as unknown as Node, replacement);
+    expect(styles.get(shadowTarget)?.inlineFallback).toBe(true);
+    expect(shadowTarget.style.getPropertyValue("font-family")).toBe('"Test SC", sans-serif');
+    expect(shadowTarget.style.getPropertyPriority("font-family")).toBe("important");
+  });
+});

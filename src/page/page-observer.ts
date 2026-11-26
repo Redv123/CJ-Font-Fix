@@ -92,12 +92,24 @@ export class PageObserver {
         if (Array.from(mutation.removedNodes).some((node) => rules.containsStyleNode(node))) {
           rules.recreateAfterRemoval();
         }
-        for (const node of mutation.removedNodes) {
-          cleanedManagedContent = managedStyles.releaseRemovedSubtree(node,
-            dynamic && !redetectPage && mutation.removedNodes.length === 1
-              ? mutation.target : undefined
-          ) || cleanedManagedContent;
+        let replacementTarget: Node | undefined;
+        if (dynamic && !redetectPage && mutation.removedNodes.length) {
+          const previous = mutation.removedNodes[0];
+          const next = mutation.addedNodes[0];
+          // Streaming renderers can replace each inline owner separately while
+          // retaining its paragraph. Carry only that owner's font to its peer.
+          if (mutation.removedNodes.length === 1 && mutation.addedNodes.length === 1 &&
+              previous instanceof HTMLElement && next instanceof HTMLElement && previous.tagName === next.tagName) {
+            replacementTarget = next;
+          } else if (!mutation.previousSibling && !mutation.nextSibling && mutation.target.hasChildNodes()) {
+            replacementTarget = mutation.target;
+          }
         }
+        const removed = managedStyles.releaseRemovedSubtrees(mutation.removedNodes);
+        if (replacementTarget && removed.replacement) {
+          managedStyles.preserveReplacementFont(replacementTarget, removed.replacement);
+        }
+        cleanedManagedContent = removed.released || cleanedManagedContent;
         for (const node of mutation.addedNodes) {
           if (node instanceof Element) addedElements.add(node);
         }
@@ -151,9 +163,7 @@ export class PageObserver {
 
   private handleContentMutation(mutation: MutationRecord): boolean {
     const { fontSupport, languageDetector, updates } = this.dependencies;
-    const target: Element | null = mutation.target.nodeType === Node.TEXT_NODE
-      ? mutation.target.parentElement
-      : mutation.target instanceof Element ? mutation.target : null;
+    const target = this.targetElement(mutation.target);
     if (closestComposed(target, "style")) {
       fontSupport.markMetadataDirty();
       updates.requestFullScan();
@@ -234,9 +244,7 @@ export class PageObserver {
         continue;
       }
 
-      const target: Element | null = mutation.target.nodeType === Node.TEXT_NODE
-        ? mutation.target.parentElement
-        : mutation.target instanceof Element ? mutation.target : null;
+      const target = this.targetElement(mutation.target);
       if (closestComposed(target, EXCLUDED)) continue;
       if (target?.tagName === "TITLE") {
         if (subtreeContainsCjk(target)) wake = true;
@@ -317,6 +325,13 @@ export class PageObserver {
       if (replacedCjkNodes >= 2) return true;
     }
     return false;
+  }
+
+  private targetElement(node: Node): Element | null {
+    if (node.nodeType === Node.TEXT_NODE) return node.parentElement;
+    if (node instanceof Element) return node;
+    if (typeof ShadowRoot !== "undefined" && node instanceof ShadowRoot) return node.host;
+    return null;
   }
 
   private isDormant(): boolean {

@@ -181,15 +181,19 @@ export class ManagedStyles {
     for (const element of Array.from(this.elements)) this.restore(element);
   }
 
-  releaseRemovedSubtree(node: Node, replacementTarget?: Node): boolean {
-    if (!(node instanceof Element)) return false;
+  /** Clean removed owners and report a detached, uniform stack available for reuse. */
+  releaseRemovedSubtrees(nodes: NodeList): { released: boolean; replacement?: AppliedStyleState } {
     let released = false;
     let replacement: AppliedStyleState | undefined;
+    let compatible = true;
     const restoreRemoved = (element: HTMLElement): void => {
       const state = this.states.get(element);
       if (!state) return;
-      // Only a single font owner can safely supply a temporary replacement.
-      replacement = released ? undefined : state;
+      // A fully rewritten answer can contain many owners. Only carry a common
+      // stack; mixed regional or website font choices must not be flattened.
+      if (replacement && (replacement.variant !== state.variant ||
+          replacement.appliedValue !== state.appliedValue || replacement.fallback !== state.fallback)) compatible = false;
+      replacement ??= state;
       this.restore(element);
       released = true;
     };
@@ -206,20 +210,29 @@ export class ManagedStyles {
         }
       }
     };
-    release(node);
-    // Some renderers briefly replace formatted text with an empty text node.
-    // Keep its font through reconstruction; the queued scan reevaluates it.
-    if (replacement && !node.isConnected && replacementTarget instanceof HTMLElement && isInsideBody(replacementTarget) &&
-        !closestComposed(replacementTarget, EXCLUDED) &&
-        !this.has(replacementTarget) && replacementTarget.childNodes.length === 1 &&
-        replacementTarget.firstChild?.nodeType === Node.TEXT_NODE && !replacementTarget.firstChild.nodeValue) {
-      const inlineFallback = isInShadowTree(replacementTarget) ||
-        replacementTarget.style.getPropertyPriority("font-family") === "important";
-      this.commit({ ...replacement, element: replacementTarget, inlineFallback,
-        originalInlineValue: replacementTarget.style.getPropertyValue("font-family"),
-        originalInlinePriority: replacementTarget.style.getPropertyPriority("font-family") });
+    let allDetached = true;
+    for (const node of nodes) {
+      if (node.isConnected) allDetached = false;
+      if (node instanceof Element) release(node);
     }
-    return released;
+    return { released, replacement: compatible && allDetached ? replacement : undefined };
+  }
+
+  /** Bridge a replacement until queued processing reevaluates its website styles. */
+  preserveReplacementFont(target: Node, replacement: AppliedStyleState): void {
+    if (!(target instanceof HTMLElement) || !isInsideBody(target) ||
+        closestComposed(target, EXCLUDED) || this.has(target)) return;
+    const inlineFallback = isInShadowTree(target) ||
+      target.style.getPropertyPriority("font-family") === "important";
+    this.commit({
+      element: target,
+      variant: replacement.variant,
+      appliedValue: replacement.appliedValue,
+      fallback: replacement.fallback,
+      inlineFallback,
+      originalInlineValue: target.style.getPropertyValue("font-family"),
+      originalInlinePriority: target.style.getPropertyPriority("font-family")
+    });
   }
 
   summary(): ManagedSummary {

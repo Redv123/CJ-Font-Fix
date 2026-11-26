@@ -1417,3 +1417,120 @@ test("restores non-CJK descendants across light and shadow trees without changin
     await page.close();
   }
 });
+
+for (const mixedLanguageDetection of [false, true]) {
+  for (const rewrite of ["whole", "pieces"] as const) {
+    test(`keeps already displayed prose corrected during long streamed rewrites (${mixedLanguageDetection}, ${rewrite})`, async () => {
+      await worker.evaluate((mixedLanguageDetection) => chrome.storage.sync.set({
+        fontSC: "CJ Test Chinese", fontJP: "CJ Test Japanese", preserveWebsiteFonts: false,
+        simpleMode: false, dynamicDetection: true, mixedLanguageDetection,
+        siteOverrides: mixedLanguageDetection ? {} : { "fixture.test": "sc" }, siteDomainOverrides: {}
+      }), mixedLanguageDetection);
+      const page = await context.newPage();
+      try {
+        const paragraph = `<p><span>${CHINESE}</span><b>正文</b><span>继续输出。</span></p>`;
+        const aside = mixedLanguageDetection ? `<aside id="jp">${`<p>${JAPANESE}</p>`.repeat(15)}</aside>` : "";
+        await page.route("https://fixture.test/streaming", (route) => route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<html lang="en"><head><style>body{font:18px sans-serif}p{margin:2px}</style></head>
+            <body><main><div id="answer">${paragraph.repeat(55)}</div>${aside}</main></body></html>`
+        }));
+        await page.goto("https://fixture.test/streaming");
+        await page.bringToFront();
+        await expect.poll(async () => (await currentStatus()).changedElements).toBe(mixedLanguageDetection ? 180 : 165);
+        if (mixedLanguageDetection) {
+          expect((await currentStatus()).detectedVariants).toEqual(expect.arrayContaining(["sc", "jp"]));
+        }
+        await page.waitForTimeout(300);
+        const frames = await page.evaluate(async ({ text, rewrite }) => {
+          const answer = document.querySelector("#answer")!;
+          const frames: { bad: number; visible: number }[] = [];
+          let streaming = true;
+          const sample = () => {
+            const visible = Array.from(answer.querySelectorAll("span,b")).filter((element) => {
+              const rect = element.getBoundingClientRect();
+              return rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
+            });
+            frames.push({ visible: visible.length,
+              bad: visible.filter((element) => !getComputedStyle(element).fontFamily.includes("CJ Test Chinese")).length });
+            if (streaming) requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+          for (let step = 1; step <= 18; step++) {
+            if (rewrite === "whole") {
+              answer.innerHTML = `<p><span>${text}</span><b>正文</b><span>${"继续输出。".repeat(step)}</span></p>`.repeat(55);
+            } else {
+              // Gemini retains paragraphs while replacing inline owners individually.
+              for (const owner of Array.from(answer.querySelectorAll("span,b"))) {
+                const next = document.createElement(owner.tagName);
+                next.textContent = owner.textContent;
+                owner.replaceWith(next);
+              }
+              answer.querySelector("p:last-child span:last-child")!.textContent += "继续输出。";
+            }
+            await new Promise((resolve) => setTimeout(resolve, 35));
+          }
+          await new Promise((resolve) => setTimeout(resolve, 260));
+          streaming = false;
+          return frames;
+        }, { text: CHINESE, rewrite });
+        expect(frames.length).toBeGreaterThan(20);
+        expect(frames.every((frame) => frame.visible > 0)).toBe(true);
+        expect(frames.filter((frame) => frame.bad > 0)).toEqual([]);
+        await worker.evaluate(() => chrome.storage.sync.set({ siteOverrides: { "fixture.test": "off" } }));
+        await expect.poll(() => page.locator("#answer p").first().evaluate((e) => getComputedStyle(e).fontFamily))
+          .not.toContain("CJ Test Chinese");
+      } finally { await page.close(); }
+    });
+  }
+}
+
+test("does not transfer replacement fonts across unaffected siblings, empty parents, or non-CJK shadow replacements", async () => {
+  await worker.evaluate(() => chrome.storage.sync.set({
+    fontSC: "CJ Test Chinese", fontSCSerif: "CJ Test Serif", preserveWebsiteFonts: false,
+    simpleMode: false, dynamicDetection: true, mixedLanguageDetection: false,
+    siteOverrides: { "fixture.test": "sc" }, siteDomainOverrides: {}
+  }));
+  const page = await context.newPage();
+  try {
+    await page.route("https://fixture.test/replacement-font-guards", (route) => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<html lang="en"><head><style>body{font-family:sans-serif}
+        #different p:first-child{font-family: "Site Serif",serif}</style></head><body><main>
+        <div id="partial"><p>原先的中文正文</p><footer>Unchanged sibling</footer></div>
+        <div id="different"><p>原先的衬线中文</p><p>原先的无衬线中文</p></div>
+        <div id="empty"><p>待删除的中文</p></div>
+        <div id="shadow-host"></div>
+        </main><script>
+          const shadow = document.querySelector("#shadow-host").attachShadow({ mode: "open" });
+          shadow.innerHTML = "<span>原先的影子中文</span>";
+        </script></body></html>`
+    }));
+    await page.goto("https://fixture.test/replacement-font-guards");
+    await page.bringToFront();
+    await expect.poll(async () => (await currentStatus()).changedElements).toBe(5);
+    const families = await page.evaluate(async () => {
+      const next = `<p>替换后的中文<b>正文</b></p>`.repeat(55);
+      const partial = document.querySelector("#partial")!;
+      const replacement = document.createElement("div");
+      replacement.innerHTML = next;
+      partial.replaceChild(replacement, partial.querySelector("p")!);
+      document.querySelector("#different")!.innerHTML = next;
+      document.querySelector("#empty p")!.remove();
+      const shadow = document.querySelector("#shadow-host")!.shadowRoot!;
+      const replacementSpan = document.createElement("span");
+      replacementSpan.textContent = "English only";
+      shadow.querySelector("span")!.replaceWith(replacementSpan);
+      return new Promise<string[]>((resolve) => requestAnimationFrame(() => resolve([
+        getComputedStyle(partial).fontFamily,
+        getComputedStyle(partial.querySelector("footer")!).fontFamily,
+        getComputedStyle(document.querySelector("#different")!).fontFamily,
+        getComputedStyle(document.querySelector("#empty")!).fontFamily
+      ])));
+    });
+    expect(families.every((family) => !family.includes("CJ Test"))).toBe(true);
+    await expect.poll(() =>
+      page.locator("#shadow-host").evaluate((host) => getComputedStyle(host.shadowRoot!.querySelector("span")!).fontFamily)
+    ).not.toContain("CJ Test");
+  } finally { await page.close(); }
+});
