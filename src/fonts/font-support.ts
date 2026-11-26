@@ -44,10 +44,12 @@ export class FontSupport {
 
   setPlatform(os: string | null): void {
     this.platformOs = os;
+    this.preservationPatterns.clear();
   }
 
   setInstalledFamilies(families: readonly string[]): void {
     this.installedFamilies = new Set(families);
+    this.preservationPatterns.clear();
   }
 
   markMetadataDirty(): void {
@@ -104,18 +106,23 @@ export class FontSupport {
         !desiredVariant || !variant || variant === desiredVariant;
       if (suitable) {
         const firstCoverage = this.customCjkFamilies.get(custom.toLowerCase());
-        if (firstCoverage === null) return true;
-        const key = JSON.stringify([reachable, desiredVariant]);
+        if (firstCoverage === null && reachable[0] === custom) return true;
+        const key = JSON.stringify([reachable, desiredVariant, settings.trustWindowsFonts]);
         const cached = this.preservationPatterns.get(key);
         if (cached) return cached;
         const covered = new Set<number>();
         for (const family of reachable) {
           const range = this.customCjkFamilies.get(family.toLowerCase());
-          const region = regionalVariantForFamily(family);
-          if (isFangsongFamily(family) ? desiredVariant === "jp" :
-            desiredVariant && region && region !== desiredVariant) continue;
+          if (range === undefined) {
+            // An installed CJK family renders every glyph the subsets before
+            // it lack, so it ends the walk whether or not its region matches.
+            if (!this.isKnownInstalled(family, settings)) continue;
+            if (this.suitsVariant(family, this.installedVariant(family), desiredVariant)) decision = true;
+            break;
+          }
+          if (!this.suitsVariant(family, regionalVariantForFamily(family), desiredVariant)) continue;
           if (range === null) { decision = true; break; }
-          if (range) for (const code of range) covered.add(code);
+          for (const code of range) covered.add(code);
         }
         if (decision !== true) {
           decision = uncoveredCjkPattern(covered);
@@ -125,16 +132,23 @@ export class FontSupport {
         }
       }
     } else {
-      const known = reachable.find((family) =>
-        this.installedFamilies.has(normalizeFamily(family).toLowerCase()) ||
-        (this.platformOs === "linux" && settings.trustWindowsFonts && windowsCjkVariantForFamily(family) !== null)
-      );
-      if (known) {
-        const variant = windowsCjkVariantForFamily(known) ?? regionalVariantForFamily(known);
-        decision = isFangsongFamily(known) ? desiredVariant !== "jp" :
-          !desiredVariant || !variant || variant === desiredVariant;
-      }
+      const known = reachable.find((family) => this.isKnownInstalled(family, settings));
+      if (known) decision = this.suitsVariant(known, this.installedVariant(known), desiredVariant);
     }
     return decision;
+  }
+
+  private isKnownInstalled(family: string, settings: Settings): boolean {
+    return this.installedFamilies.has(normalizeFamily(family).toLowerCase()) ||
+      (this.platformOs === "linux" && settings.trustWindowsFonts && windowsCjkVariantForFamily(family) !== null);
+  }
+
+  private installedVariant(family: string): Variant | null {
+    return windowsCjkVariantForFamily(family) ?? regionalVariantForFamily(family);
+  }
+
+  private suitsVariant(family: string, variant: Variant | null, desiredVariant?: Variant): boolean {
+    return isFangsongFamily(family) ? desiredVariant !== "jp" :
+      !desiredVariant || !variant || variant === desiredVariant;
   }
 }

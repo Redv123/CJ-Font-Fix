@@ -249,6 +249,28 @@ describe("small declared CJK sets", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("lets an installed CJK family after a small subset cover the remaining text", () => {
+    try {
+      const support = metadata([
+        { family: "Site Logo", unicodeRange: "U+54C1, U+724C" },
+        { family: "Site CJK", unicodeRange: "U+4E00-9FFF" }
+      ]);
+      support.setInstalledFamilies(installedCjkFamilies([
+        { fontId: "Microsoft YaHei", displayName: "Microsoft YaHei" },
+        { fontId: "Microsoft JhengHei", displayName: "Microsoft JhengHei" }
+      ]));
+      expect(support.preservationFor(["Site Logo", "Microsoft YaHei", "sans-serif"], DEFAULTS, "sc")).toBe(true);
+      expect(support.preservationFor(["Microsoft YaHei", "Site Logo", "sans-serif"], DEFAULTS, "sc")).toBe(true);
+      // A wrong-region installed family supplies the rest, so only the subset is kept.
+      const wrongRegion = support.preservationFor(["Site Logo", "Microsoft YaHei", "sans-serif"], DEFAULTS, "tc") as RegExp;
+      expect(wrongRegion.test("品牌")).toBe(false);
+      expect(wrongRegion.test("中文")).toBe(true);
+      // It also wins over a broad website family declared after it.
+      const shadowed = support.preservationFor(["Microsoft JhengHei", "Site CJK", "sans-serif"], DEFAULTS, "sc") as RegExp;
+      expect(shadowed.test("中文")).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("combines reachable small families and invalidates patterns when metadata changes", () => {
     try {
       const support = metadata([
