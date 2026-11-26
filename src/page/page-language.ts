@@ -74,24 +74,57 @@ export class PageLanguageDetector {
     this.sampleRoot = this.chooseSampleRoot(hiddenRegions);
     const preferred = this.sampleRoot;
     if (!preferred) return document.title || "";
-    const walker = document.createTreeWalker(preferred, NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        const parent = node.parentElement;
-        if (!parent || parent.closest(EXCLUDED)) return NodeFilter.FILTER_REJECT;
-        if (hiddenRegions.length && hiddenRegions.some((region) => region.contains(parent))) {
-          return NodeFilter.FILTER_REJECT;
+    const isHidden = (element: Element): boolean =>
+      hiddenRegions.length > 0 && hiddenRegions.some((region) => region.contains(element));
+    const readText = (root: Node, budget: number): { text: string; hasCjk: boolean } => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          const parent = node.parentElement;
+          if (!parent || parent.closest(EXCLUDED) || isHidden(parent)) return NodeFilter.FILTER_REJECT;
+          const value = node.nodeValue?.replace(/\s+/g, " ").trim();
+          return value ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
         }
-        const value = node.nodeValue?.replace(/\s+/g, " ").trim();
-        return value ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      });
+      let text = "";
+      let hasCjk = false;
+      while (text.length < budget) {
+        const node = walker.nextNode();
+        if (!node) break;
+        const value = node.nodeValue?.trim() || "";
+        hasCjk ||= CJK_TEXT_RE.test(value);
+        text += `${value}\n`;
       }
-    });
-    let sample = `${document.title || ""}\n`;
-    while (sample.length < limit) {
-      const node = walker.nextNode();
-      if (!node) break;
-      sample += `${node.nodeValue?.trim() || ""}\n`;
+      return { text, hasCjk };
+    };
+
+    const title = `${document.title || ""}\n`;
+    const light = readText(preferred, limit - title.length);
+    if (light.hasCjk) return (title + light.text).slice(0, limit);
+    // Web components can hold all page prose in open shadow roots, which a
+    // document TreeWalker skips. Sample them only when light DOM has no CJK.
+    let shadowText = "";
+    for (const shadowRoot of this.openShadowRoots(preferred)) {
+      if (shadowText.length >= limit || isHidden(shadowRoot.host)) continue;
+      shadowText += readText(shadowRoot, limit - shadowText.length).text;
     }
-    return sample.slice(0, limit);
+    return (title + shadowText + light.text).slice(0, limit);
+  }
+
+  private openShadowRoots(root: Element): ShadowRoot[] {
+    const roots: ShadowRoot[] = [];
+    // querySelectorAll stays within one tree, so each root is visited once.
+    const enter = (shadowRoot: ShadowRoot | null | undefined): void => {
+      if (!shadowRoot) return;
+      roots.push(shadowRoot);
+      visit(shadowRoot);
+    };
+    const visit = (scope: ParentNode): void => {
+      if (typeof scope.querySelectorAll !== "function") return;
+      for (const element of scope.querySelectorAll("*")) enter(element.shadowRoot);
+    };
+    enter(root.shadowRoot);
+    visit(root);
+    return roots;
   }
 
   /** Only candidate reading regions need style reads, never every text owner. */

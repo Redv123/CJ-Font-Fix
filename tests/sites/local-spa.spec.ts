@@ -1193,6 +1193,31 @@ test("restores a mixed-language wrapper without merging the page's other text no
   }
 });
 
+test("detects a page whose CJK text exists only inside open shadow roots", async () => {
+  await worker.evaluate(async () => {
+    await chrome.storage.sync.clear();
+    await chrome.storage.sync.set({ fontSC: "CJ Test Sans", preserveWebsiteFonts: false,
+      dynamicDetection: true, simpleMode: false, siteOverrides: {} });
+  });
+  const page = await context.newPage();
+  try {
+    await page.route("https://fixture.test/shadow-only", (route) => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<html><head><title>Community</title></head><body><main>
+        <comment-card><template shadowrootmode="open"><p id="shadow-prose">${CHINESE}</p></template></comment-card>
+        <comment-card><template shadowrootmode="open"><p>${CHINESE}</p></template></comment-card>
+        </main></body></html>`
+    }));
+    await page.goto("https://fixture.test/shadow-only");
+    await page.bringToFront();
+    await expect.poll(async () => (await currentStatus()).pageVariant).toBe("sc");
+    await expect.poll(() => page.locator("#shadow-prose").evaluate((element) => getComputedStyle(element).fontFamily))
+      .toContain("CJ Test Sans");
+  } finally {
+    await page.close();
+  }
+});
+
 test("uses only a directly preceding strong segment to resolve weak mixed-page text", async () => {
   await worker.evaluate(async () => {
     await chrome.storage.sync.clear();
