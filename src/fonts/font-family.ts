@@ -142,9 +142,12 @@ export function composeFontFamily(
   excludedFamilies: readonly string[] = []
 ): string {
   const excluded = new Set(excludedFamilies.map((family) => family.toLowerCase()));
-  let families = parseFamilies(baseFamily)
-    .filter((family) => !excluded.has(family.toLowerCase()));
-  if (hasEffectiveFallback(families, fallback, desiredVariant)) return baseFamily;
+  const parsed = parseFamilies(baseFamily);
+  let families = parsed.filter((family) => !excluded.has(family.toLowerCase()));
+  if (hasEffectiveFallback(families, fallback, desiredVariant)) {
+    // An inherited foreign fallback must still be removed from the output.
+    return families.length === parsed.length ? baseFamily : serializeFamilies(families);
+  }
   if (families.some((family) => family.toLowerCase() === fallback.toLowerCase())) {
     // Reinsert one copy at its effective position instead of appending another.
     families = families.filter((family) => family.toLowerCase() !== fallback.toLowerCase());
@@ -169,7 +172,11 @@ export function composeFontFamily(
     output = [...families];
     output.splice(genericInsertion < 0 ? output.length : genericInsertion, 0, fallback);
   }
-  return output
+  return serializeFamilies(output);
+}
+
+function serializeFamilies(families: readonly string[]): string {
+  return families
     .map((family) => GENERIC_FAMILIES.has(family.toLowerCase()) ? family : quoteFamily(family))
     .join(", ");
 }

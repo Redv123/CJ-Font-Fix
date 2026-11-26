@@ -92,6 +92,14 @@ describe("font-family helpers", () => {
     );
   });
 
+  it("removes an inherited foreign fallback when the selected family is already effective", () => {
+    const inherited = composeFontFamily('"Noto Sans TC", sans-serif', "Noto Sans SC", "sc");
+    expect(inherited).toBe('"Noto Sans SC", "Noto Sans TC", sans-serif');
+    expect(composeFontFamily(inherited, "Noto Sans TC", "tc", ["Noto Sans SC"])).toBe(
+      '"Noto Sans TC", sans-serif'
+    );
+  });
+
   it("recognizes Chinese families that commonly appear in Bangumi's stack", () => {
     expect(regionalVariantForFamily("SF Pro SC")).toBe("sc");
     expect(regionalVariantForFamily("PingFang SC")).toBe("sc");
