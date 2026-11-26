@@ -296,7 +296,7 @@ test("keeps English mutation bursts dormant without page sampling or style reads
   const cdp = await context.newCDPSession(page);
   let executionContextId: number | undefined;
   cdp.on("Runtime.executionContextCreated", ({ context: executionContext }) => {
-    if (executionContext.auxData?.type === "isolated" && !executionContext.name.includes("playwright")) {
+    if (executionContext.auxData?.type === "isolated" && executionContext.origin.startsWith("chrome-extension://")) {
       executionContextId = executionContext.id;
     }
   });
@@ -889,7 +889,7 @@ test("ignores excluded attribute churn while retaining ancestor fonts and embedd
   const cdp = await context.newCDPSession(page);
   let executionContextId: number | undefined;
   cdp.on("Runtime.executionContextCreated", ({ context: executionContext }) => {
-    if (executionContext.auxData?.type === "isolated" && !executionContext.name.includes("playwright")) {
+    if (executionContext.auxData?.type === "isolated" && executionContext.origin.startsWith("chrome-extension://")) {
       executionContextId = executionContext.id;
     }
   });
