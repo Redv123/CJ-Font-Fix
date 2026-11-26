@@ -183,6 +183,8 @@ export class ManagedStyles {
 
   /** Clean removed owners and report a detached, uniform stack available for reuse. */
   releaseRemovedSubtrees(nodes: NodeList): { released: boolean; replacement?: AppliedStyleState } {
+    // Nothing can be released, so skip walking large removed views.
+    if (!this.elements.size) return { released: false };
     let released = false;
     let replacement: AppliedStyleState | undefined;
     let compatible = true;
