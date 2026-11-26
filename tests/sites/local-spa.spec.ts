@@ -878,6 +878,51 @@ test("keeps the page language stable when a local comment is expanded", async ()
   }
 });
 
+test("rescans after a dynamically inserted stylesheet finishes loading", async () => {
+  await worker.evaluate(async () => {
+    await chrome.storage.sync.clear();
+    await chrome.storage.sync.set({ fontSC: "CJ Test Sans", fontSCSerif: "CJ Test Serif",
+      preserveWebsiteFonts: false, dynamicDetection: true, simpleMode: false,
+      siteOverrides: { "fixture.test": "sc" } });
+  });
+  const page = await context.newPage();
+  let releaseStylesheet!: () => void;
+  const stylesheetRequested = new Promise<void>((resolveRequest) => {
+    void page.route("https://fixture.test/late.css", async (route) => {
+      resolveRequest();
+      await new Promise<void>((release) => { releaseStylesheet = release; });
+      await route.fulfill({ contentType: "text/css", body: "#prose { font-family: serif; }" });
+    });
+  });
+  try {
+    await page.route("https://fixture.test/late-stylesheet", (route) => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<html><head><style>#prose { font-family: sans-serif; }</style></head>
+        <body><main><p id="prose">${CHINESE}</p></main></body></html>`
+    }));
+    await page.goto("https://fixture.test/late-stylesheet");
+    await page.bringToFront();
+    const family = () => page.locator("#prose").evaluate((element) => getComputedStyle(element).fontFamily);
+    await expect.poll(family).toContain("CJ Test Sans");
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await page.waitForTimeout(400);
+    // The insertion is observed before the stylesheet applies; only its load
+    // completion makes the website's new serif stack visible.
+    await page.evaluate(() => {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "/late.css";
+      document.head.append(link);
+    });
+    await stylesheetRequested;
+    await page.waitForTimeout(500);
+    releaseStylesheet();
+    await expect.poll(family).toContain("CJ Test Serif");
+  } finally {
+    await page.close();
+  }
+});
+
 test("ignores excluded attribute churn while retaining ancestor fonts and embedded stylesheet updates", async () => {
   await worker.evaluate(async () => {
     await chrome.storage.sync.clear();

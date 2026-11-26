@@ -319,19 +319,34 @@ function startContentApplication(): void {
         scheduleRun(0);
       }, { once: true });
     }
-    const fontsChanged = (): void => {
+    // Website styles can change without a DOM mutation once a stylesheet or
+    // font metadata arrives. A finished on-demand font subset alone changes no
+    // computed stack or preservation input, so it does not rescan the page.
+    let forceStyleRescan = false;
+    const scheduleStyleRescan = (onlyIfFontMetadataChanged: boolean): void => {
       if (settings.simpleMode) return;
       fontSupport.markMetadataDirty();
       if (pageIsDormant()) return;
+      if (!onlyIfFontMetadataChanged) forceStyleRescan = true;
       if (fontRefreshTimer) clearTimeout(fontRefreshTimer);
       fontRefreshTimer = setTimeout(() => {
         fontRefreshTimer = 0;
+        const metadataChanged = fontSupport.refreshCustomFonts();
+        const force = forceStyleRescan;
+        forceStyleRescan = false;
+        if (!force && !metadataChanged) return;
         updates.requestFullScan(false);
         scheduleRun(0);
       }, 120);
     };
-    void document.fonts.ready.then(() => fontsChanged());
-    document.fonts.addEventListener?.("loadingdone", fontsChanged);
+    void document.fonts.ready.then(() => scheduleStyleRescan(false));
+    document.fonts.addEventListener?.("loadingdone", () => scheduleStyleRescan(true));
+    // Insertion is observed before a linked stylesheet applies; rescan on load.
+    document.addEventListener("load", (event) => {
+      if (event.target instanceof HTMLLinkElement && event.target.relList.contains("stylesheet")) {
+        scheduleStyleRescan(false);
+      }
+    }, true);
   })();
 }
 

@@ -271,6 +271,21 @@ describe("small declared CJK sets", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("reports declared-face changes but not a subset finishing its load", () => {
+    try {
+      vi.stubGlobal("document", { fonts: [{ family: "Site CJK", unicodeRange: "U+4E00-4EFF", status: "unloaded" }] });
+      const support = new FontSupport();
+      expect(support.refreshCustomFonts()).toBe(true);
+      expect(support.refreshCustomFonts()).toBe(false);
+      vi.stubGlobal("document", { fonts: [{ family: "Site CJK", unicodeRange: "U+4E00-4EFF", status: "loaded" }] });
+      support.markMetadataDirty();
+      expect(support.refreshCustomFonts()).toBe(false);
+      vi.stubGlobal("document", { fonts: [{ family: "Site CJK", unicodeRange: "U+4E00-4EFF", status: "error" }] });
+      support.markMetadataDirty();
+      expect(support.refreshCustomFonts()).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("combines reachable small families and invalidates patterns when metadata changes", () => {
     try {
       const support = metadata([

@@ -40,6 +40,7 @@ export class FontSupport {
   private readonly customCjkFamilies = new Map<string, Set<number> | null>();
   private readonly preservationPatterns = new Map<string, RegExp>();
   private metadataDirty = true;
+  private metadataSignature = "[]";
   private platformOs: string | null = null;
 
   setPlatform(os: string | null): void {
@@ -56,11 +57,15 @@ export class FontSupport {
     this.metadataDirty = true;
   }
 
-  refreshCustomFonts(): void {
-    if (!this.metadataDirty) return;
+  /**
+   * Re-read declared font faces. Returns true only when a decision input
+   * changed; a subset merely finishing its on-demand load does not count.
+   */
+  refreshCustomFonts(): boolean {
+    if (!this.metadataDirty) return false;
     this.metadataDirty = false;
+    const previous = this.metadataSignature;
     this.customCjkFamilies.clear();
-    this.preservationPatterns.clear();
     try {
       for (const face of document.fonts) {
         const family = normalizeFamily(face.family || "");
@@ -84,6 +89,11 @@ export class FontSupport {
     } catch (_) {
       // Some older Chromium builds do not expose FontFaceSet iteration.
     }
+    this.metadataSignature = JSON.stringify(Array.from(this.customCjkFamilies,
+      ([family, covered]) => [family, covered && [...covered].sort((a, b) => a - b)]).sort());
+    if (this.metadataSignature === previous) return false;
+    this.preservationPatterns.clear();
+    return true;
   }
 
   /**
