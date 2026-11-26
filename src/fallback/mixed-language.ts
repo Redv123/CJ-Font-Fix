@@ -328,12 +328,27 @@ export class MixedLanguage {
     candidates?.add(element);
   }
 
+  /** Append right to an adjacent left text node; return the surviving node. */
+  private mergeText(left: Node | null, right: Node | null): Node | null {
+    if (!(left instanceof Text) || !(right instanceof Text) || left.nextSibling !== right) return right ?? left;
+    left.appendData(right.data);
+    right.remove();
+    return left;
+  }
+
   private restoreWrapper(wrapper: HTMLSpanElement, candidates?: Set<HTMLElement>): void {
     const parent = wrapper.parentElement;
     this.managedStyles.restore(wrapper);
+    const before = wrapper.previousSibling;
+    const after = wrapper.nextSibling;
+    const first = wrapper.firstChild;
+    const last = wrapper.lastChild;
     while (wrapper.firstChild) wrapper.before(wrapper.firstChild);
     wrapper.remove();
-    parent?.normalize();
+    // Rejoin only the text split at this wrapper's edges. normalize() would
+    // also merge unrelated text nodes that a framework may still reference.
+    const head = this.mergeText(before, first);
+    this.mergeText(first === last ? head : last, after);
     this.wrappers.delete(wrapper);
     if (candidates && parent) addCandidate(candidates, parent);
   }

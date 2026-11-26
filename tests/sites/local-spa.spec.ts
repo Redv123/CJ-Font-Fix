@@ -1144,6 +1144,55 @@ test("removes mixed-language wrappers when an SPA becomes English-only", async (
   }
 });
 
+test("restores a mixed-language wrapper without merging the page's other text nodes", async () => {
+  await worker.evaluate(async () => {
+    await chrome.storage.sync.set({
+      mixedLanguageDetection: true,
+      dynamicDetection: true,
+      simpleMode: false,
+      trustCjkLang: true,
+      fontSC: "Noto Sans CJK SC",
+      fontJP: "Noto Sans CJK JP",
+      siteOverrides: {}
+    });
+  });
+  const page = await context.newPage();
+  try {
+    await page.route("https://fixture.test/mixed-restore", (route) => route.fulfill({
+      status: 200,
+      contentType: "text/html; charset=utf-8",
+      body: `<html lang="en-US"><head><title>中文网站字体设置</title></head><body><main>
+        <p id="mixed">${CHINESE.repeat(3)}<br>${JAPANESE.repeat(2)}<span id="held"></span></p>
+        <p>${CHINESE.repeat(3)}</p><p>${JAPANESE.repeat(2)}</p>
+      </main><script>
+        // A framework keeps references to adjacent text nodes it rendered.
+        const held = document.querySelector("#held");
+        window.heldNodes = [document.createTextNode("first"), document.createTextNode("second")];
+        held.append(...window.heldNodes);
+      </script></body></html>`
+    }));
+    await page.goto("https://fixture.test/mixed-restore", { waitUntil: "domcontentloaded" });
+    await page.bringToFront();
+    const wrappers = page.locator("[data-cjk-fallback-local]");
+    await expect.poll(() => wrappers.count()).toBe(1);
+
+    await worker.evaluate(() => chrome.storage.sync.set({ mixedLanguageDetection: false }));
+    await expect(wrappers).toHaveCount(0);
+    expect(await page.evaluate(() => {
+      const nodes = (window as unknown as { heldNodes: Text[] }).heldNodes;
+      return {
+        connected: nodes.map((node) => node.isConnected),
+        childCount: document.querySelector("#held")!.childNodes.length
+      };
+    })).toEqual({ connected: [true, true], childCount: 2 });
+    // The extension's own split is still undone.
+    expect(await page.locator("#mixed").evaluate((element) =>
+      Array.from(element.childNodes, (node) => node.nodeName))).toEqual(["#text", "BR", "#text", "SPAN"]);
+  } finally {
+    await page.close();
+  }
+});
+
 test("uses only a directly preceding strong segment to resolve weak mixed-page text", async () => {
   await worker.evaluate(async () => {
     await chrome.storage.sync.clear();
