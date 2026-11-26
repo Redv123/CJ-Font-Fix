@@ -13,7 +13,7 @@ The content script starts at `document_start` in matching HTTP(S) frames, includ
 | Ordinary additions or edits with dynamic detection enabled | Usually a subtree or direct-element update with the existing page result |
 | SPA URL change, Back/Forward, or an actual primary-region switch | Full scan and language re-detection |
 | Relevant general settings or an effective site-choice change | Full scan and language re-detection |
-| Font metadata/loading event on a non-dormant Advanced page | Full style scan with the existing page result |
+| Initial `fonts.ready`, a linked stylesheet finishing its load, or a change in declared font faces on a non-dormant Advanced page | Full style scan with the existing page result; a subset merely finishing its on-demand load does not rescan |
 | Confirmed no-CJK page receives ordinary non-CJK changes | Dormant observation; skip font application |
 
 `UpdateQueue` merges work at consumption: full scans replace local work, and an ancestor subtree covers queued descendants. The content entry uses a 60 ms default scheduling delay and a 220 ms cooldown after a completed run. Startup runs directly. A running invocation permits at most two passes, then schedules remaining work. Font refresh notifications are debounced separately for 120 ms before entering this scheduler.
@@ -40,7 +40,7 @@ Automatic sampling includes the title and chooses the first applicable content r
 2. One `article`, or the nearest shared container of the first two articles.
 3. `body` when there are no articles.
 
-The final sample is capped at 10,000 characters. DOM lookup and processing of a single oversized text node before truncation can exceed that bound. Sampling excludes code-like and non-prose elements and retains surrounding Latin text for `chrome.i18n.detectLanguage()`. Kana and Chinese-script clues supplement its result. A close Chinese/Japanese result has a conservative corroboration check using distinct Japanese segments.
+When the light-DOM sample contains no CJK, open shadow roots under the sample region are sampled too. The final sample is capped at 10,000 characters. DOM lookup and processing of a single oversized text node before truncation can exceed that bound. Sampling excludes code-like and non-prose elements and retains surrounding Latin text for `chrome.i18n.detectLanguage()`. Kana and Chinese-script clues supplement its result. A close Chinese/Japanese result has a conservative corroboration check using distinct Japanese segments.
 
 The automatic cache key includes the root language, sample, default Chinese variant, and trust setting. An unchanged key avoids another browser detection call; building the key still requires collecting the sample. Reusing the current page result during ordinary local updates avoids that sampling step too. Visibility filtering and sample deduplication constraints are recorded in [design decisions](decisions.md#page-language-and-sampling).
 
@@ -67,13 +67,13 @@ A renderer can repeatedly rebuild streamed text, exceeding the bounded immediate
 
 Identical completed stacks share a rule through `FontStackRules`. Ordinary elements receive a short `data-cjk-fallback-stack` identifier. Elements in open shadow trees and those with inline `font-family: ... !important` receive reversible inline fallback.
 
-Only inline style writes need self-mutation suppression. One timer clears the weak suppression batch after mutation delivery; shared-rule attributes are outside the observer's attribute filter. Inherited fallback lookup skips ancestor traversal when nothing is managed or every managed element uses the requested variant. `ManagedStyles.affected()` checks native containment for one changed root, following shadow hosts where needed. Multiple roots use ancestor lookup; direct-only work and full scans have separate selection paths.
+A website `style` attribute change requests work only when its old or new value mentions `font`, a custom property (`--`), or `all:`; transform-only animation writes are ignored. Only inline style writes need self-mutation suppression. One timer clears the weak suppression batch after mutation delivery; shared-rule attributes are outside the observer's attribute filter. Inherited fallback lookup skips ancestor traversal when nothing is managed or every managed element uses the requested variant. `ManagedStyles.affected()` checks native containment for one changed root, following shadow hosts where needed. Multiple roots use ancestor lookup; direct-only work and full scans have separate selection paths.
 
 ### Experimental local language decisions
 
 `MixedLanguage` reuses the text candidates. Direct segments are bounded at 500 characters each and about 10,000 CJK characters overall. The activation gate requires substantial evidence for the page language and an opposing language. Local analysis uses character evidence rather than per-element browser-language calls.
 
-After activation, qualifying short passages may use a local font or consult one independently classified predecessor. Changed or removed predecessors invalidate their dependents. Temporary spans isolate multiple direct-text segments; restoration removes them, although adjacent text nodes may merge. The Bangumi adapter isolates a title in one fixed heading structure. Eligibility and context limits are in [design decisions](decisions.md#experimental-mixed-language-detection); character provenance is in [the research note](japanese-character-clues-research.md).
+After activation, qualifying short passages may use a local font or consult one independently classified predecessor. Changed or removed predecessors invalidate their dependents. Temporary spans isolate multiple direct-text segments; restoration removes them and rejoins only text split at their edges, leaving other text nodes untouched. The Bangumi adapter isolates a title in one fixed heading structure. Eligibility and context limits are in [design decisions](decisions.md#experimental-mixed-language-detection); character provenance is in [the research note](japanese-character-clues-research.md).
 
 ## State and cleanup
 
