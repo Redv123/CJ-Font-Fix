@@ -20,6 +20,10 @@ export interface LocalEvidenceSample {
 }
 
 const KANA_RE = /[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9d]/u;
+// Chinese also uses the katakana middle dot between transliterated name parts.
+// It is punctuation, not script evidence for either language.
+const KATAKANA_MIDDLE_DOT = "\u30fb";
+const HIRAGANA_RE = /[\u3041-\u309f]/u;
 const JAPANESE_TEXT_RE = /^[\u3005\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9d\p{Script=Han}\s\p{P}\p{S}]+$/u;
 
 /**
@@ -35,6 +39,7 @@ export function analyzeCjkEvidence(
 ): CjkEvidence {
   let cjkCount = 0;
   let kanaCount = 0;
+  let hiraganaCount = 0;
   let japaneseCharacterClues = 0;
   let scClues = 0;
   let tcClues = 0;
@@ -43,8 +48,10 @@ export function analyzeCjkEvidence(
   const distinctTc = new Set<string>();
 
   for (const char of text.slice(0, 500)) {
+    if (char === KATAKANA_MIDDLE_DOT) continue;
     if (CJK_TEXT_RE.test(char)) cjkCount++;
     if (KANA_RE.test(char)) kanaCount++;
+    if (HIRAGANA_RE.test(char)) hiraganaCount++;
     if (JAPANESE_CHARACTER_CLUES.has(char)) {
       japaneseCharacterClues++;
       distinctJapaneseCharacters.add(char);
@@ -63,7 +70,12 @@ export function analyzeCjkEvidence(
   const hasStrongChineseClues =
     (scClues >= 4 && distinctSc.size >= 3) || (tcClues >= 4 && distinctTc.size >= 3);
   const requiredKanaShare = hasStrongChineseClues ? 0.25 : 0.10;
-  if (cjkCount >= 10 && kanaCount >= 3 && kanaCount / cjkCount >= requiredKanaShare) {
+  // Chinese borrows katakana for names and titles, but not hiragana particles
+  // or Japanese-only kanji forms. Katakana alone therefore does not make a
+  // mixed-Han segment Japanese. Pure-kana titles are handled separately by
+  // isShortJapaneseScriptSegment.
+  const hasJapaneseOnlyScript = hiraganaCount > 0 || japaneseCharacterClues > 0;
+  if (cjkCount >= 10 && kanaCount >= 3 && hasJapaneseOnlyScript && kanaCount / cjkCount >= requiredKanaShare) {
     strongVariant = "jp";
   } else if (
     cjkCount >= 2 &&

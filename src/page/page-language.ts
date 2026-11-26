@@ -16,7 +16,8 @@ interface AutomaticDetectionCache {
   detection: ExtendedDetection;
 }
 
-const KANA_RE = /[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9d]/gu;
+// U+30FB is shared name punctuation in Chinese, not kana evidence.
+const KANA_RE = /[\u3040-\u30fa\u30fc-\u30ff\u31f0-\u31ff\uff66-\uff9d]/gu;
 
 /**
  * Resolve only a close browser zh/ja vote using independent Japanese text

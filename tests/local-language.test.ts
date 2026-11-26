@@ -24,6 +24,22 @@ describe("local CJK evidence", () => {
     expect(evidence.kanaCount).toBeGreaterThanOrEqual(3);
   });
 
+  it("does not treat katakana names inside Chinese prose as Japanese", () => {
+    for (const text of [
+      "最近在看ワンピース和ナルト，感觉剧情都很好看",
+      "這家店的ラーメン湯頭很濃，推薦大家來吃",
+      "主演：克里斯・埃文斯、斯嘉丽・约翰逊、马克・鲁法洛"
+    ]) {
+      expect(analyze(text).strongVariant, text).not.toBe("jp");
+    }
+  });
+
+  it("does not count the katakana middle dot as kana", () => {
+    expect(analyze("威廉・莎士比亚").kanaCount).toBe(0);
+    const title = "ソードアート・オンライン";
+    expect(isShortJapaneseScriptSegment(title, analyze(title))).toBe(true);
+  });
+
   it("leaves short titles and pure Han text unresolved", () => {
     expect(analyze("日本漫画").strongVariant).toBeNull();
     expect(analyze("おしまい").strongVariant).toBeNull();
