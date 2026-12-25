@@ -24,7 +24,9 @@ export function installedCjkFamilies(fonts: readonly InstalledFont[]): string[] 
   for (const font of fonts) {
     for (const name of [font.fontId, font.displayName]) {
       const key = normalizeFamily(name).toLowerCase();
-      if (CJK_NAME_RE.test(key) || isFangsongFamily(key)) families.add(key);
+      if (CJK_NAME_RE.test(key) || isFangsongFamily(key) || regionalVariantForFamily(key) !== null) {
+        families.add(key);
+      }
     }
   }
   return [...families];

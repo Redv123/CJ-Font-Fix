@@ -44,6 +44,29 @@ export function windowsCjkVariantForFamily(family: string): Variant | null {
   return windowsCjkVariants.get(windowsFamilyKey(family)) ?? null;
 }
 
+// Regional Windows and macOS families that websites commonly name in CSS
+// stacks, checked against Microsoft's Windows 11 and Apple's macOS font lists.
+// Decorative families rarely written into web stacks are omitted. Names match
+// exactly after NFKC and an optional Hiragino-style weight suffix (" W3").
+// Whether a family is installed is FontSupport's question, answered from the
+// browser font list. Named Fangsong faces stay with isFangsongFamily().
+const PLATFORM_CJK_FAMILIES: Record<Variant, readonly string[]> = {
+  sc: [...WINDOWS_CJK_FAMILIES.sc, "SimHei", "黑体", "KaiTi", "楷体",
+    "STHeiti", "STXihei", "STSong", "STKaiti", "华文黑体", "华文细黑", "华文宋体", "华文楷体"],
+  tc: [...WINDOWS_CJK_FAMILIES.tc, "DFKai-SB", "標楷體", "LiHei Pro", "LiSong Pro", "Apple LiGothic",
+    "Hiragino Sans TC"],
+  jp: [...WINDOWS_CJK_FAMILIES.jp, "MS PGothic", "MS PMincho", "ＭＳ Ｐゴシック", "ＭＳ Ｐ明朝", "Osaka",
+    "BIZ UDGothic", "BIZ UDPGothic", "ヒラギノ角ゴ Pro", "ヒラギノ角ゴ ProN", "ヒラギノ角ゴシック",
+    "ヒラギノ明朝 Pro", "ヒラギノ明朝 ProN", "ヒラギノ丸ゴ Pro", "ヒラギノ丸ゴ ProN",
+    "游ゴシック", "游ゴシック体", "游明朝", "游明朝体"]
+};
+const platformCjkVariants = new Map<string, Variant>(
+  (Object.entries(PLATFORM_CJK_FAMILIES) as [Variant, readonly string[]][])
+    .flatMap(([variant, names]) => names.map((name) => [windowsFamilyKey(name), variant] as const))
+);
+const platformCjkVariantForKey = (key: string): Variant | null =>
+  platformCjkVariants.get(key) ?? platformCjkVariants.get(key.replace(/\s+w\d$/, "")) ?? null;
+
 /** Split a computed CSS family list without splitting commas inside quotes. */
 export function parseFamilies(value: string): string[] {
   const parts: string[] = [];
@@ -100,6 +123,8 @@ export function hasEffectiveFallback(
  * guessed into SC, TC, or JP merely because they occur in a website stack.
  */
 export function regionalVariantForFamily(family: string): Variant | null {
+  const listed = platformCjkVariantForKey(windowsFamilyKey(family));
+  if (listed) return listed;
   const value = normalizeFamily(family).toLowerCase();
   const regionalFamily = /cjk|source\s*han|noto/.test(value);
   if (/hiragino.*\bgb\b|sf\s*pro\s*sc/.test(value)) return "sc";

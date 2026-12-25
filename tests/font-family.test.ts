@@ -33,6 +33,24 @@ describe("font-family helpers", () => {
     );
   });
 
+  it("places the fallback ahead of wrong-region Windows and macOS families", () => {
+    expect(composeFontFamily('"MS PGothic", sans-serif', "Microsoft YaHei", "sc")).toBe(
+      '"Microsoft YaHei", "MS PGothic", sans-serif'
+    );
+    expect(composeFontFamily('"微软雅黑", sans-serif', "Hiragino Sans", "jp")).toBe(
+      '"Hiragino Sans", "微软雅黑", sans-serif'
+    );
+    expect(composeFontFamily('"Hiragino Sans TC", sans-serif', "PingFang TC", "tc")).toBe(
+      '"Hiragino Sans TC", "PingFang TC", sans-serif'
+    );
+    expect(composeFontFamily('"ヒラギノ角ゴ Pro W3", Meiryo, sans-serif', "Microsoft YaHei", "sc")).toBe(
+      '"Microsoft YaHei", "ヒラギノ角ゴ Pro W3", "Meiryo", sans-serif'
+    );
+    expect(composeFontFamily('"Alegreya SC", sans-serif', "PingFang TC", "tc")).toBe(
+      '"Alegreya SC", "PingFang TC", sans-serif'
+    );
+  });
+
   it("does not add a family that is already present", () => {
     const stack = 'Roboto, "Noto Sans CJK JP", sans-serif';
     expect(composeFontFamily(stack, "Noto Sans CJK JP")).toBe(stack);

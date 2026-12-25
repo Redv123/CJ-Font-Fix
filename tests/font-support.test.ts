@@ -16,6 +16,30 @@ describe("regional CJK font names", () => {
     expect(regionalVariantForFamily("Yu Gothic")).toBe("jp");
   });
 
+  it("recognizes regional Windows and macOS families common in website stacks", () => {
+    const expected = {
+      sc: ["SimHei", "黑体", "KaiTi", "楷体", "STHeiti", "STXihei", "STSong", "STKaiti",
+        "华文黑体", "华文宋体", "微软雅黑", "DengXian"],
+      tc: ["DFKai-SB", "標楷體", "LiHei Pro", "LiSong Pro", "Apple LiGothic", "Hiragino Sans TC",
+        "MingLiU_HKSCS"],
+      jp: ["MS PGothic", "MS UI Gothic", "MS PMincho", "ＭＳ Ｐゴシック", "Osaka", "BIZ UDPGothic",
+        "ヒラギノ角ゴ Pro W3", "ヒラギノ角ゴ ProN W3", "ヒラギノ角ゴシック", "ヒラギノ明朝 ProN W6",
+        "ヒラギノ丸ゴ ProN W4", "游ゴシック", "游ゴシック体", "游明朝", "Hiragino Kaku Gothic Pro"]
+    } as const;
+    for (const [variant, names] of Object.entries(expected)) {
+      for (const name of names) expect(regionalVariantForFamily(name), name).toBe(variant);
+    }
+    expect(regionalVariantForFamily("Hiragino Sans GB")).toBe("sc");
+    expect(regionalVariantForFamily("Hiragino Sans")).toBe("jp");
+  });
+
+  it("does not infer a region from small-caps suffixes or partial Kai and Song names", () => {
+    for (const name of ["Alegreya SC", "Cormorant SC", "Playfair Display SC", "LXGW WenKai",
+      "LXGW WenKai TC", "AR PL UKai CN", "TW-Kai", "STFangsong", "FangSong"]) {
+      expect(regionalVariantForFamily(name), name).toBeNull();
+    }
+  });
+
   it("leaves region-neutral CJK families unresolved", () => {
     expect(regionalVariantForFamily("WenQuanYi Micro Hei")).toBeNull();
     expect(regionalVariantForFamily("Arial")).toBeNull();
@@ -158,6 +182,41 @@ describe("Linux system replacements for Windows CJK fonts", () => {
     expect(support.preservationFor(["Microsoft YaHei", "sans-serif"], {
       ...DEFAULTS, trustWindowsFonts: false
     }, "sc")).toBe(true);
+  });
+});
+
+describe("installed Windows and macOS regional fonts", () => {
+  const installed = (os: "win" | "mac", names: string[]): FontSupport => {
+    const support = new FontSupport();
+    support.setPlatform(os);
+    support.setInstalledFamilies(installedCjkFamilies(names.map((name) => ({ fontId: name, displayName: name }))));
+    return support;
+  };
+
+  it("preserves an installed family only for its own region", () => {
+    const windows = installed("win", ["Microsoft YaHei", "MS PGothic", "MS UI Gothic", "DFKai-SB", "KaiTi"]);
+    for (const [family, own] of [["MS PGothic", "jp"], ["MS UI Gothic", "jp"], ["DFKai-SB", "tc"],
+      ["KaiTi", "sc"]] as const) {
+      for (const variant of ["sc", "tc", "jp"] as const) {
+        expect(windows.preservationFor([family, "sans-serif"], DEFAULTS, variant), `${family} ${variant}`)
+          .toBe(variant === own);
+      }
+    }
+    const mac = installed("mac", ["Hiragino Sans TC", "STHeiti", "LiSong Pro", "Osaka", "ヒラギノ角ゴ ProN W3"]);
+    for (const [family, own] of [["Hiragino Sans TC", "tc"], ["STHeiti", "sc"], ["LiSong Pro", "tc"],
+      ["Osaka", "jp"], ["ヒラギノ角ゴ ProN W3", "jp"]] as const) {
+      for (const variant of ["sc", "tc", "jp"] as const) {
+        expect(mac.preservationFor([family, "sans-serif"], DEFAULTS, variant), `${family} ${variant}`)
+          .toBe(variant === own);
+      }
+    }
+  });
+
+  it("does not preserve listed families that the browser font list lacks", () => {
+    const support = installed("win", ["Microsoft YaHei"]);
+    for (const family of ["KaiTi", "DFKai-SB", "BIZ UDGothic", "Meiryo"]) {
+      expect(support.preservationFor([family, "sans-serif"], DEFAULTS, "sc"), family).toBe(false);
+    }
   });
 });
 
