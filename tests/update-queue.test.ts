@@ -19,7 +19,11 @@ class TestNode {
 }
 
 class TestElement extends TestNode {
+  shadowRoot: null = null;
+
   closest(): null { return null; }
+
+  matches(): boolean { return false; }
 
   contains(node: TestNode): boolean {
     let current: TestNode | null = node;
@@ -77,102 +81,92 @@ function queueElement(queue: UpdateQueue, element: TestHTMLElement): void {
 afterEach(() => vi.unstubAllGlobals());
 
 function installWalker(): void {
-  vi.stubGlobal("NodeFilter", { SHOW_ALL: -1 });
+  vi.stubGlobal("NodeFilter", {
+    SHOW_ALL: -1, SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3
+  });
+  vi.stubGlobal("HTMLInputElement", class {});
+  vi.stubGlobal("HTMLTextAreaElement", class {});
   Object.assign(document, {
-    createTreeWalker(root: TestNode) {
+    createTreeWalker(root: TestNode, _show: number, filter?: { acceptNode(node: TestNode): number }) {
       const pending = [...root.childNodes].reverse();
       return { nextNode: () => {
-        const node = pending.pop();
-        if (node) pending.push(...[...node.childNodes].reverse());
-        return node || null;
+        for (let node = pending.pop(); node; node = pending.pop()) {
+          pending.push(...[...node.childNodes].reverse());
+          if (!filter || filter.acceptNode(node) === 1) return node;
+        }
+        return null;
       } };
     }
   });
 }
 
 describe("small updates after interaction", () => {
-  it("takes text owners inside added wrappers with inline content and retains the root scan", () => {
+  const addText = (owner: TestHTMLElement, value: string) => {
+    const text = Object.assign(new TestNode(), { nodeType: 3, nodeValue: value, parentElement: owner });
+    owner.childNodes.push(text);
+    return text;
+  };
+  const addRoot = (queue: UpdateQueue, element: TestHTMLElement) => queue.queueRoot(element as unknown as Node, true);
+
+  it("takes every new text owner regardless of size and retains the root scan", () => {
     const body = browserTree();
     installWalker();
     const container = childOf(body);
-    const paragraph = childOf(container);
-    paragraph.childNodes.push(Object.assign(new TestNode(), {
-      nodeType: 3, nodeValue: "新しい返信です", parentElement: paragraph
-    }));
-    childOf(paragraph);
+    const paragraphs = Array.from({ length: 300 }, () => childOf(container));
+    for (const paragraph of paragraphs) addText(paragraph, "文".repeat(100));
     const queue = new UpdateQueue();
     queue.consume();
-    queue.queueRoot(container as unknown as Node, true);
-    expect(queue.takeSmallNewTextUpdate(() => false)).toEqual({
-      fullScan: false, redetectLanguage: false, roots: [], elements: [paragraph]
-    });
+    addRoot(queue, container);
+    expect(queue.takeNewTextOwners(() => false)).toEqual(paragraphs);
+    expect(queue.takeNewTextOwners(() => false)).toEqual([]);
     expect(queue.consume().roots).toEqual([container]);
   });
 
-  it("bounds discovery within an added subtree and keeps unvisited text on the normal queue", () => {
-    const body = browserTree();
-    installWalker();
-    const container = childOf(body);
-    for (let i = 0; i < 129; i++) childOf(container);
-    const paragraph = childOf(container);
-    paragraph.childNodes.push(Object.assign(new TestNode(), {
-      nodeType: 3, nodeValue: "後から処理する返信", parentElement: paragraph
-    }));
-    const queue = new UpdateQueue();
-    queue.consume();
-    queue.queueRoot(container as unknown as Node, true);
-    expect(queue.takeSmallNewTextUpdate(() => false)).toBeNull();
-    expect(queue.consume().roots).toEqual([container]);
-  });
-
-  it("takes fresh direct text without consuming large surrounding updates", () => {
-    const body = browserTree();
-    installWalker();
-    const container = childOf(body);
-    const paragraph = childOf(container);
-    paragraph.childNodes.push(Object.assign(new TestNode(), { nodeType: 3, nodeValue: "新しい返信です", parentElement: paragraph }));
-    const queue = new UpdateQueue();
-    queue.consume();
-    queueRoot(queue, container);
-    for (let i = 0; i < 180; i++) queueRoot(queue, childOf(container));
-    queue.queueRoot(paragraph as unknown as Node, true);
-    expect(queue.isSmallLocalUpdate()).toBe(false);
-    expect(queue.takeSmallNewTextUpdate(() => false)).toEqual({
-      fullScan: false, redetectLanguage: false, roots: [], elements: [paragraph]
-    });
-    expect(queue.takeSmallNewTextUpdate(() => false)).toBeNull();
-    expect(queue.consume().roots).toEqual([container]);
-  });
-
-  it("keeps English, managed, oversized, shadow, and invalidated text on the normal queue", () => {
+  it("takes fresh direct text without consuming surrounding updates", () => {
     const body = browserTree();
     installWalker();
     const paragraph = childOf(body);
-    const text = Object.assign(new TestNode(), { nodeType: 3, nodeValue: "English text", parentElement: paragraph });
-    paragraph.childNodes.push(text);
+    addText(paragraph, "新しい返信です");
+    const unrelated = childOf(body);
     const queue = new UpdateQueue();
     queue.consume();
-    const remember = () => queue.queueRoot(paragraph as unknown as Node, true);
-    remember();
-    expect(queue.takeSmallNewTextUpdate(() => false)).toBeNull();
+    queueRoot(queue, unrelated);
+    queue.queueElement(paragraph as unknown as Node, true);
+    expect(queue.takeNewTextOwners(() => false)).toEqual([paragraph]);
+    expect(queue.consume()).toMatchObject({ roots: [unrelated], elements: [] });
+  });
+
+  it("skips English, managed, and removed new text", () => {
+    const body = browserTree();
+    installWalker();
+    const paragraph = childOf(body);
+    const text = addText(paragraph, "English text");
+    const queue = new UpdateQueue();
+    queue.consume();
+    addRoot(queue, paragraph);
+    expect(queue.takeNewTextOwners(() => false)).toEqual([]);
     text.nodeValue = "新的中文回复";
-    remember();
-    expect(queue.takeSmallNewTextUpdate(() => true)).toBeNull();
-    text.nodeValue = "文".repeat(10001);
-    remember();
-    expect(queue.takeSmallNewTextUpdate(() => false)).toBeNull();
-    text.nodeValue = "新的中文回复";
-    paragraph.root = new TestShadowRoot(body);
-    remember();
-    expect(queue.takeSmallNewTextUpdate(() => false)).toBeNull();
-    paragraph.root = body.root;
-    remember();
-    queue.requestLanguageDetection();
-    expect(queue.takeSmallNewTextUpdate(() => false)).toBeNull();
-    expect(queue.consume()).toMatchObject({ redetectLanguage: true, roots: [paragraph] });
-    remember();
-    queue.requestFullScan();
-    expect(queue.takeSmallNewTextUpdate(() => false)).toBeNull();
+    addRoot(queue, paragraph);
+    expect(queue.takeNewTextOwners(() => true)).toEqual([]);
+    addRoot(queue, paragraph);
+    paragraph.isConnected = false;
+    expect(queue.takeNewTextOwners(() => false)).toEqual([]);
+  });
+
+  it("still offers new text while a full scan or language detection is pending", () => {
+    const body = browserTree();
+    installWalker();
+    const before = childOf(body);
+    const after = childOf(body);
+    addText(before, "扫描请求之前的回复");
+    addText(after, "扫描请求之后的回复");
+    const queue = new UpdateQueue();
+    queue.consume();
+    addRoot(queue, before);
+    queue.requestFullScan(true);
+    addRoot(queue, after);
+    expect(queue.takeNewTextOwners(() => false)).toEqual([before, after]);
+    expect(queue.consume()).toEqual({ fullScan: true, redetectLanguage: true, roots: [], elements: [] });
   });
 
   it("requires a local update with no pending language detection", () => {

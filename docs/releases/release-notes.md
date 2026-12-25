@@ -2,7 +2,7 @@
 
 ## Changes
 
-- Fixed already displayed text briefly reverting to its original font when long streamed answers rebuild their contents or replace individual text elements within retained paragraphs.
+- Fixed text in long streamed answers showing in its original font, sometimes until the answer paused, when new sections arrive or existing ones are rebuilt.
 
 - Fixed web fonts declaring only a few Chinese or Japanese characters preventing fallback correction for other text, while preserving the characters supplied by small logo fonts.
 - Delete all site settings now offers Undo instead of a browser confirmation dialog.

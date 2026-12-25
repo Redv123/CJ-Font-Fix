@@ -1,5 +1,5 @@
 import { FontStackRules } from "./font-stack-rules";
-import { closestComposed, composedParentElement, EXCLUDED, isInsideBody, isInShadowTree } from "../page/candidate-scan";
+import { composedParentElement } from "../page/candidate-scan";
 import type { Variant } from "../shared/types";
 
 export interface AppliedStyleState {
@@ -181,21 +181,13 @@ export class ManagedStyles {
     for (const element of Array.from(this.elements)) this.restore(element);
   }
 
-  /** Clean removed owners and report a detached, uniform stack available for reuse. */
-  releaseRemovedSubtrees(nodes: NodeList): { released: boolean; replacement?: AppliedStyleState } {
+  /** Clean removed owners and report whether anything was released. */
+  releaseRemovedSubtrees(nodes: NodeList): boolean {
     // Nothing can be released, so skip walking large removed views.
-    if (!this.elements.size) return { released: false };
+    if (!this.elements.size) return false;
     let released = false;
-    let replacement: AppliedStyleState | undefined;
-    let compatible = true;
     const restoreRemoved = (element: HTMLElement): void => {
-      const state = this.states.get(element);
-      if (!state) return;
-      // A fully rewritten answer can contain many owners. Only carry a common
-      // stack; mixed regional or website font choices must not be flattened.
-      if (replacement && (replacement.variant !== state.variant ||
-          replacement.appliedValue !== state.appliedValue || replacement.fallback !== state.fallback)) compatible = false;
-      replacement ??= state;
+      if (!this.states.has(element)) return;
       this.restore(element);
       released = true;
     };
@@ -212,29 +204,10 @@ export class ManagedStyles {
         }
       }
     };
-    let allDetached = true;
     for (const node of nodes) {
-      if (node.isConnected) allDetached = false;
       if (node instanceof Element) release(node);
     }
-    return { released, replacement: compatible && allDetached ? replacement : undefined };
-  }
-
-  /** Bridge a replacement until queued processing reevaluates its website styles. */
-  preserveReplacementFont(target: Node, replacement: AppliedStyleState): void {
-    if (!(target instanceof HTMLElement) || !isInsideBody(target) ||
-        closestComposed(target, EXCLUDED) || this.has(target)) return;
-    const inlineFallback = isInShadowTree(target) ||
-      target.style.getPropertyPriority("font-family") === "important";
-    this.commit({
-      element: target,
-      variant: replacement.variant,
-      appliedValue: replacement.appliedValue,
-      fallback: replacement.fallback,
-      inlineFallback,
-      originalInlineValue: target.style.getPropertyValue("font-family"),
-      originalInlinePriority: target.style.getPropertyPriority("font-family")
-    });
+    return released;
   }
 
   summary(): ManagedSummary {

@@ -11,6 +11,7 @@ Use this index to locate an implementation owner. Read [architecture](architectu
 | Interpret DOM mutations | `src/page/page-observer.ts` | `PageObserver.configure()` |
 | Keep or invalidate a page-language result after DOM changes | `src/page/page-observer.ts` | `pageLanguageIsStable()`, `sampleWasSubstantiallyRewritten()` |
 | Merge full scans, roots, and direct elements | `src/page/update-queue.ts` | `UpdateQueue.requestFullScan()`, `queueRoot()`, `queueElement()`, `consume()` |
+| Correct newly added text before it is painted | `src/entries/content.ts`, `src/page/update-queue.ts` | `correctNewText()`, `UpdateQueue.takeNewTextOwners()` |
 | Apply one advanced-mode run | `src/fallback/controller.ts` | `FallbackController.apply()` |
 | Set and restore root `lang` in Simple mode | `src/fallback/simple-mode.ts` | `SimpleMode.apply()`, `restore()` |
 

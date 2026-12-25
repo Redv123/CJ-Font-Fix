@@ -92,24 +92,7 @@ export class PageObserver {
         if (Array.from(mutation.removedNodes).some((node) => rules.containsStyleNode(node))) {
           rules.recreateAfterRemoval();
         }
-        let replacementTarget: Node | undefined;
-        if (dynamic && !redetectPage && mutation.removedNodes.length) {
-          const previous = mutation.removedNodes[0];
-          const next = mutation.addedNodes[0];
-          // Streaming renderers can replace each inline owner separately while
-          // retaining its paragraph. Carry only that owner's font to its peer.
-          if (mutation.removedNodes.length === 1 && mutation.addedNodes.length === 1 &&
-              previous instanceof HTMLElement && next instanceof HTMLElement && previous.tagName === next.tagName) {
-            replacementTarget = next;
-          } else if (!mutation.previousSibling && !mutation.nextSibling && mutation.target.hasChildNodes()) {
-            replacementTarget = mutation.target;
-          }
-        }
-        const removed = managedStyles.releaseRemovedSubtrees(mutation.removedNodes);
-        if (replacementTarget && removed.replacement) {
-          managedStyles.preserveReplacementFont(replacementTarget, removed.replacement);
-        }
-        cleanedManagedContent = removed.released || cleanedManagedContent;
+        cleanedManagedContent = managedStyles.releaseRemovedSubtrees(mutation.removedNodes) || cleanedManagedContent;
         for (const node of mutation.addedNodes) {
           if (node instanceof Element) addedElements.add(node);
         }

@@ -164,19 +164,27 @@ function startContentApplication(): void {
   }
 
 
-  // Callers do not run recursively while styles are being applied. They mark a
-  // follow-up pass instead, preserving the read-then-write batching invariant.
+  // Newly inserted text is corrected here, before the browser can paint it,
+  // using the current page result. This neither waits for nor postpones the
+  // scheduled run, so continuous output cannot starve the remaining work.
+  function correctNewText(): void {
+    if (settings.simpleMode || !settings.dynamicDetection || !detection.variant ||
+        (settings.preserveWebsiteFonts && !installedFontsLoaded) ||
+        fallbackController.leavesPageToBrowser(detection)) return;
+    const elements = updates.takeNewTextOwners((element) => managedStyles.has(element));
+    if (!elements.length) return;
+    const result = fallbackController.apply({ detection, fullScan: false, elements });
+    detection.changedElements = result.count;
+    detection.appliedVariants = result.variants;
+    detection.appliedFonts = result.fonts;
+  }
+
+  // Callers do not run recursively while a run is awaiting page detection.
+  // They mark a follow-up pass instead.
   function requestRunForQueuedWork() {
+    correctNewText();
     if (applying) rerunRequested = true;
-    else {
-      const newText = !settings.simpleMode && settings.dynamicDetection && detection.variant
-        ? updates.takeSmallNewTextUpdate((element) => managedStyles.has(element)) : null;
-      if (newText) {
-        if (debounceTimer) clearTimeout(debounceTimer);
-        debounceTimer = 0;
-        void run(newText);
-      } else scheduleRun();
-    }
+    else scheduleRun();
   }
 
   document.addEventListener("click", (event) => {
@@ -220,7 +228,6 @@ function startContentApplication(): void {
 
   async function loadInstalledFonts(): Promise<void> {
     if (installedFontsLoaded) return;
-    installedFontsLoaded = true;
     try {
       const [families, os]: [string[], chrome.runtime.PlatformInfo["os"] | null] = await Promise.all([
         chrome.runtime.sendMessage({ type: "getInstalledFontFamilies" }), getPlatformOs()
@@ -230,6 +237,8 @@ function startContentApplication(): void {
     } catch (error) {
       // An unavailable catalog provides no evidence to skip configured fallback.
       console.warn("CJ Font Fallback Fix could not read installed fonts:", error);
+    } finally {
+      installedFontsLoaded = true;
     }
   }
 

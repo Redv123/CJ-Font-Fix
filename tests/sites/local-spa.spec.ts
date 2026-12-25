@@ -1648,6 +1648,81 @@ for (const mixedLanguageDetection of [false, true]) {
   }
 }
 
+for (const mixedLanguageDetection of [false, true]) {
+  for (const shape of ["append", "swap", "move", "route", "shadow"] as const) {
+    test(`corrects every streamed section before painting (${mixedLanguageDetection}, ${shape})`, async () => {
+      await worker.evaluate((mixedLanguageDetection) => chrome.storage.sync.set({
+        fontSC: "CJ Test Chinese", fontJP: "CJ Test Japanese", preserveWebsiteFonts: false,
+        simpleMode: false, dynamicDetection: true, mixedLanguageDetection,
+        siteOverrides: {}, siteDomainOverrides: {}
+      }), mixedLanguageDetection);
+      const page = await context.newPage();
+      try {
+        await page.route("https://fixture.test/sections", (route) => route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<html lang="en"><head><style>body,p,li{font:18px "Site Latin",sans-serif}p{margin:2px}</style></head>
+            <body><main><p>${CHINESE.repeat(3)}</p><div id="answer"><footer>Sources</footer></div></main>
+            ${shape === "shadow" ? `<script>document.querySelector("#answer").attachShadow({ mode: "open" })
+              .append(document.createElement("footer"));</script>` : ""}</body></html>`
+        }));
+        await page.goto("https://fixture.test/sections");
+        await page.bringToFront();
+        await expect.poll(async () => (await currentStatus()).changedElements).toBe(1);
+        await page.evaluate(async () => { await document.fonts.ready; });
+        await page.waitForTimeout(400);
+        const frames = await page.evaluate(async ({ text, shape }) => {
+          const answer = document.querySelector("#answer")!;
+          const host = answer.shadowRoot ?? answer;
+          const footer = host.querySelector("footer")!;
+          const section = (step: number) => {
+            const element = document.createElement("section");
+            // A section exceeds any small per-update allowance and includes
+            // the comment anchors that frameworks leave between elements.
+            element.innerHTML = `<!----><p><span>${text}</span><!----><b>第${step}段</b></p><!---->`.repeat(45);
+            return element;
+          };
+          const frames: { total: number; bad: number }[] = [];
+          let streaming = true;
+          const sample = () => {
+            const owners = Array.from(host.querySelectorAll("span,b,i"));
+            frames.push({ total: owners.length,
+              bad: owners.filter((owner) => !getComputedStyle(owner).fontFamily.includes("CJ Test Chinese")).length });
+            if (streaming) requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+          for (let step = 1; step <= 5; step++) {
+            const next = section(step);
+            if (shape === "route" && step % 2) history.pushState(null, "", `#answer-${step}`);
+            footer.before(next);
+            // The finished section replaces its predecessor as separate insert and remove operations.
+            if (shape === "swap") next.previousElementSibling?.remove();
+            if (shape === "move" && step > 1) {
+              const wrapper = document.createElement("article");
+              footer.before(wrapper);
+              wrapper.append(...host.querySelectorAll("section"));
+            }
+            // Small chunks keep arriving faster than the normal scan interval.
+            for (let chunk = 0; chunk < 6; chunk++) {
+              await new Promise((resolve) => setTimeout(resolve, 45));
+              const tail = document.createElement("i");
+              tail.textContent = "继续输出。";
+              next.append(tail);
+            }
+          }
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          streaming = false;
+          return frames;
+        }, { text: CHINESE, shape });
+        expect(frames.filter((frame) => frame.total > 0).length).toBeGreaterThan(20);
+        expect(frames.filter((frame) => frame.bad > 0)).toEqual([]);
+        await worker.evaluate(() => chrome.storage.sync.set({ siteOverrides: { "fixture.test": "off" } }));
+        await expect.poll(() => page.locator("#answer i").last().evaluate((e) => getComputedStyle(e).fontFamily))
+          .toBe('"Site Latin", sans-serif');
+      } finally { await page.close(); }
+    });
+  }
+}
+
 test("does not transfer replacement fonts across unaffected siblings, empty parents, or non-CJK shadow replacements", async () => {
   await worker.evaluate(() => chrome.storage.sync.set({
     fontSC: "CJ Test Chinese", fontSCSerif: "CJ Test Serif", preserveWebsiteFonts: false,

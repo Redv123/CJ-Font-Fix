@@ -45,6 +45,15 @@ export class FallbackController {
     return this.mixedLanguage.detectedVariants;
   }
 
+  /**
+   * A specific root CJK language is the website's explicit choice. With trust
+   * enabled, leave all of its content and font selection to the browser.
+   */
+  leavesPageToBrowser(detection: ExtendedDetection): boolean {
+    return detection.reason !== "Site override" && this.getSettings().trustCjkLang &&
+      isVariant(langToVariant(document.documentElement?.lang || ""));
+  }
+
   restoreMixedLanguage(): void {
     this.mixedLanguage.restoreAll();
   }
@@ -72,9 +81,7 @@ export class FallbackController {
       return { count: 0, variants: [], fonts: [] };
     }
 
-    // A specific root CJK language is the website's explicit choice. With
-    // trust enabled, leave all of its content and font selection to the browser.
-    if (!forceOverride && settings.trustCjkLang && isVariant(declaredRoot)) {
+    if (this.leavesPageToBrowser(detection)) {
       this.managedStyles.restoreAll();
       this.managedStyles.rules.prune();
       return { count: 0, variants: [], fonts: [] };

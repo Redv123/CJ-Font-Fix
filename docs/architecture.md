@@ -111,7 +111,8 @@ flowchart TD
     B -- No --> F["Queue the changed element or subtree"]
     D --> G["Coalesce queued work"]
     E --> G
-    F --> G
+    F --> N["Correct newly added CJK text before it is painted"]
+    N --> G
     G --> H{"Small eligible CJK update queued by a click?"}
     H -- Yes --> I["Run the existing local correction immediately"]
     H -- No --> J["Run through the normal scheduler"]
@@ -119,7 +120,7 @@ flowchart TD
     J --> K
 ```
 
-Stable same-page additions reuse the existing page result and scan only queued scopes. Route changes, relevant language-sample changes, and settings can request a full recheck. Small CJK updates queued by a click may use the same local correction path immediately; other work uses the coalesced scheduler. If automatic detection finds no CJK, the observer waits for relevant text instead of repeatedly scanning ordinary page changes. With dynamic detection off, later DOM changes do not trigger rescans; removal cleanup still runs. Scheduling limits and invalidation rules are in [runtime details](runtime-details.md#startup-and-updates).
+Stable same-page additions reuse the existing page result and scan only queued scopes. Route changes, relevant language-sample changes, and settings can request a full recheck. Newly added CJK text is corrected before it is painted, whatever its size. Other small CJK updates queued by a click may use the same local correction path immediately; other work uses the coalesced scheduler. If automatic detection finds no CJK, the observer waits for relevant text instead of repeatedly scanning ordinary page changes. With dynamic detection off, later DOM changes do not trigger rescans; removal cleanup still runs. Scheduling limits and invalidation rules are in [runtime details](runtime-details.md#startup-and-updates).
 
 The optional mixed-language path remains off by default and applies only to eligible Advanced-mode pages. It can choose a local variant for supported text segments after the page-level gate passes; it does not alter the page result. Its evidence and limits are documented in [runtime details](runtime-details.md#experimental-local-language-decisions) and [design decisions](decisions.md#experimental-mixed-language-detection).
 

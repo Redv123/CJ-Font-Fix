@@ -1,4 +1,6 @@
-import { CJK_TEXT_RE, closestComposed, composedParentElement, EXCLUDED, isInsideBody } from "./candidate-scan";
+import {
+  addCandidate, CJK_TEXT_RE, closestComposed, collectCandidateElements, composedParentElement, EXCLUDED, isInsideBody
+} from "./candidate-scan";
 
 export interface PendingPageUpdate {
   fullScan: boolean;
@@ -17,7 +19,10 @@ export interface PendingPageUpdate {
 export class UpdateQueue {
   private readonly roots = new Set<HTMLElement>();
   private readonly elements = new Set<HTMLElement>();
-  private readonly newTextElements = new Set<HTMLElement>();
+  // New text awaiting correction before paint. A full scan does not subsume it,
+  // because that scan runs later.
+  private readonly newTextRoots = new Set<HTMLElement>();
+  private readonly newTextOwners = new Set<HTMLElement>();
   private fullScan = true;
   private redetectLanguage = true;
 
@@ -83,39 +88,28 @@ export class UpdateQueue {
     return containsCjk;
   }
 
-  /** Fresh text can arrive after a click handler, surrounded by a large UI. */
-  takeSmallNewTextUpdate(isManaged: (element: HTMLElement) => boolean): PendingPageUpdate | null {
-    if (!this.newTextElements.size) return null;
-    if (this.newTextElements.size > 128) {
-      this.newTextElements.clear();
-      return null;
-    }
-    const elements = new Set(Array.from(this.newTextElements).filter((element) =>
-      element.isConnected && !isManaged(element) && !(element.getRootNode() instanceof ShadowRoot)
-    ));
-    this.newTextElements.clear();
-    if (this.fullScan || this.redetectLanguage || !this.isSmallUpdate(new Set(), elements)) return null;
-    for (const element of elements) this.elements.delete(element);
-    return { fullScan: false, redetectLanguage: false, roots: [], elements: Array.from(elements) };
-  }
-
-  private rememberNewText(element: HTMLElement): void {
-    if (!element.firstChild) return;
-    // Added content may already contain wrappers, links, or emoji. Remember
-    // its direct CJK text owners without waiting for separate text mutations.
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_ALL);
-    let nodes = 0;
-    let characters = 0;
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (++nodes > 128) break;
-      if (node.nodeType !== Node.TEXT_NODE) continue;
-      const text = node.nodeValue || "";
-      characters += text.length;
-      if (characters > 10000) break;
-      if (node.parentElement instanceof HTMLElement && CJK_TEXT_RE.test(text)) {
-        this.newTextElements.add(node.parentElement);
+  /**
+   * Take every unmanaged text owner that appeared since the last call. All of
+   * it is about to be painted, so there is no size limit: an owner left for the
+   * scheduler would be visibly shown in the website's font first. The queued
+   * scans stay in place for work beyond the new text itself.
+   */
+  takeNewTextOwners(isManaged: (element: HTMLElement) => boolean): HTMLElement[] {
+    const owners = new Set<HTMLElement>();
+    for (const root of this.newTextRoots) {
+      if (root.isConnected && !this.hasQueuedAncestor(root, false, this.newTextRoots)) {
+        collectCandidateElements(root, owners);
       }
     }
+    for (const element of this.newTextOwners) {
+      // A streamed owner is usually corrected already; skip rereading its text.
+      if (element.isConnected && !isManaged(element)) addCandidate(owners, element);
+    }
+    this.newTextRoots.clear();
+    this.newTextOwners.clear();
+    const fresh = Array.from(owners).filter((element) => !isManaged(element));
+    for (const element of fresh) this.elements.delete(element);
+    return fresh;
   }
 
   requestFullScan(redetectLanguage = false): void {
@@ -123,7 +117,6 @@ export class UpdateQueue {
     if (redetectLanguage) this.redetectLanguage = true;
     this.roots.clear();
     this.elements.clear();
-    this.newTextElements.clear();
   }
 
   requestLanguageDetection(): void {
@@ -132,16 +125,16 @@ export class UpdateQueue {
 
   queueElement(node: Node | null, newText = false): void {
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    if (!(element instanceof HTMLElement) || !isInsideBody(element) || this.fullScan) return;
-    this.elements.add(element);
-    if (newText) this.rememberNewText(element);
+    if (!(element instanceof HTMLElement) || !isInsideBody(element)) return;
+    if (newText) this.newTextOwners.add(element);
+    if (!this.fullScan) this.elements.add(element);
   }
 
   queueRoot(node: Node | null, added = false): void {
     const root = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    if (!(root instanceof HTMLElement) || !isInsideBody(root) || this.fullScan) return;
-    this.roots.add(root);
-    if (added) this.rememberNewText(root);
+    if (!(root instanceof HTMLElement) || !isInsideBody(root)) return;
+    if (added) this.newTextRoots.add(root);
+    if (!this.fullScan) this.roots.add(root);
   }
 
   consume(): PendingPageUpdate {
@@ -161,7 +154,8 @@ export class UpdateQueue {
     this.redetectLanguage = false;
     this.roots.clear();
     this.elements.clear();
-    this.newTextElements.clear();
+    this.newTextRoots.clear();
+    this.newTextOwners.clear();
     return update;
   }
 
