@@ -4,6 +4,8 @@
 
 - Fixed text in long streamed answers showing in its original font, sometimes until the answer paused, when new sections arrive or existing ones are rebuilt.
 
+- Fixed pages freezing when some rich-text editors, such as those built on ProseMirror, contain Chinese or Japanese text.
+- Fixed text staying uncorrected after a website font fails to load, or after the text around it changes to another language.
 - Fixed web fonts declaring only a few Chinese or Japanese characters preventing fallback correction for other text, while preserving the characters supplied by small logo fonts.
 - Delete all site settings now offers Undo instead of a browser confirmation dialog.
 - Add and edit website language settings inline, with edit/delete icons and updates that keep other language groups stable.

@@ -1,6 +1,6 @@
 import { getSiteOverride } from "../settings/site-overrides";
 import { composeFontFamily, hasEffectiveFallback, parseFamilies, usesSerifFallback } from "../fonts/font-family";
-import { collectCandidateElements, addCandidate, isInShadowTree } from "../page/candidate-scan";
+import { collectCandidateElements, addCandidate, editingHost, isInShadowTree } from "../page/candidate-scan";
 import { ElementLanguage } from "../page/element-language";
 import type { FontSupport } from "../fonts/font-support";
 import { isVariant, langToVariant } from "../language/tags";
@@ -40,7 +40,8 @@ export class FallbackController {
     private readonly fontSupport: FontSupport,
     private readonly getSettings: () => Settings,
     private readonly classifyChinese: (text: string) => "sc" | "tc",
-    private readonly mixedLanguage: MixedLanguage
+    private readonly mixedLanguage: MixedLanguage,
+    private readonly requestFullScan: () => void
   ) {}
 
   get detectedLocalVariants(): ReadonlySet<Variant> {
@@ -99,7 +100,9 @@ export class FallbackController {
       candidates, affected, elementLanguage, pageVariant, forceOverride, this.mixedLanguage.isActive
     );
 
-    if (entries.length) this.fontSupport.refreshCustomFonts();
+    // This consumes the change notice that the delayed font refresh relies on,
+    // so a partial run must request the scan of all other elements itself.
+    if (entries.length && this.fontSupport.refreshCustomFonts() && !fullScan) this.requestFullScan();
 
     // A former direct text owner can now be the new owner's parent. Remove
     // its obsolete fallback before reading styles inherited by the new child.
@@ -127,7 +130,14 @@ export class FallbackController {
       return candidates;
     }
     for (const root of roots) collectCandidateElements(root, candidates);
-    for (const element of elements) addCandidate(candidates, element);
+    for (const element of elements) {
+      addCandidate(candidates, element);
+      // Losing its own CJK text removes this owner's fallback, which unmanaged
+      // descendants may have been inheriting.
+      if (!candidates.has(element) && this.managedStyles.has(element)) {
+        collectCandidateElements(element, candidates);
+      }
+    }
     return candidates;
   }
 
@@ -215,8 +225,9 @@ export class FallbackController {
     return actions;
   }
 
-  /** Only tiny declared font sets need text checks; never read descendant prose. */
+  /** Only tiny declared font sets need text checks; read descendants only for editors. */
   private hasUncoveredText(element: HTMLElement, pattern: RegExp): boolean {
+    if (editingHost(element) === element) return pattern.test(element.textContent || "");
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
       return pattern.test(element.value || element.placeholder || "");
     }

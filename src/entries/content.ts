@@ -62,7 +62,8 @@ function startContentApplication(): void {
     fontSupport,
     () => settings,
     classifyChinese,
-    mixedLanguage
+    mixedLanguage,
+    () => updates.requestFullScan()
   );
 
   const pageObserver = new PageObserver({

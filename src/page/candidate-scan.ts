@@ -1,5 +1,6 @@
 /** Elements whose text is not page prose and must never become font candidates. */
 export const EXCLUDED = "script, style, noscript, template, svg, canvas, code, pre, kbd, samp";
+const EDITABLE = '[contenteditable=""], [contenteditable="true" i], [contenteditable="plaintext-only" i]';
 export const CJK_TEXT_RE = /[\u3005\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9d\u{20000}-\u{2fa1f}]/u;
 
 export function isInsideBody(node: Node | null | undefined): boolean {
@@ -33,6 +34,21 @@ export function closestComposed(element: Element | null, selector: string): Elem
   return null;
 }
 
+/**
+ * Editors such as ProseMirror redraw a node whose attributes change, so marking
+ * their paragraphs would redraw them forever. Only the outermost editable
+ * element is styled; its content inherits the corrected font.
+ */
+export function editingHost(element: Element | null): Element | null {
+  let host: Element | null = null;
+  for (let next = closestComposed(element, EDITABLE); next;) {
+    host = next;
+    const parent = composedParentElement(next);
+    next = parent && closestComposed(parent, EDITABLE);
+  }
+  return host;
+}
+
 export function isInShadowTree(element: Element): boolean {
   return element.getRootNode() instanceof ShadowRoot;
 }
@@ -52,7 +68,12 @@ function canAddCandidate(candidates: Set<HTMLElement>, element: Element | null):
 }
 
 export function addCandidate(candidates: Set<HTMLElement>, element: Element | null): void {
-  if (canAddCandidate(candidates, element) && hasDirectCjkText(element)) candidates.add(element);
+  if (!canAddCandidate(candidates, element)) return;
+  const host = editingHost(element);
+  if (host) {
+    if (host instanceof HTMLElement && !candidates.has(host) &&
+        (hasDirectCjkText(element) || (host === element && subtreeContainsCjk(host)))) candidates.add(host);
+  } else if (hasDirectCjkText(element)) candidates.add(element);
 }
 
 /**
@@ -74,6 +95,11 @@ export function collectCandidateElements(
 
   if (root instanceof Element) {
     if (closestComposed(root, EXCLUDED)) return candidates;
+    const host = editingHost(root);
+    if (host) {
+      if (host instanceof HTMLElement && !candidates.has(host) && subtreeContainsCjk(root)) candidates.add(host);
+      return candidates;
+    }
     addCandidate(candidates, root);
     // nextNode() starts at descendants, so visit the root host's shadow too.
     if (root.shadowRoot) collectCandidateElements(root.shadowRoot, candidates);
@@ -81,7 +107,10 @@ export function collectCandidateElements(
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       if (node instanceof Element) {
-        return node.matches(EXCLUDED) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+        if (node.matches(EXCLUDED)) return NodeFilter.FILTER_REJECT;
+        if (!node.matches(EDITABLE)) return NodeFilter.FILTER_ACCEPT;
+        addCandidate(candidates, node);
+        return NodeFilter.FILTER_REJECT;
       }
       return CJK_TEXT_RE.test(node.nodeValue || "") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
     }

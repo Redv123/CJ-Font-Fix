@@ -121,6 +121,8 @@ export class UpdateQueue {
     this.newTextRoots.clear();
     this.newTextOwners.clear();
     for (const element of fresh) {
+      // Text inside an editor resolves to its editing host, often managed already.
+      if (isManaged(element)) { fresh.delete(element); continue; }
       if (this.elements.has(element) && !this.hasManagedAncestor(element, isManaged)) this.elements.delete(element);
     }
     return Array.from(fresh);

@@ -1807,3 +1807,110 @@ test("does not transfer replacement fonts across unaffected siblings, empty pare
     ).not.toContain("CJ Test");
   } finally { await page.close(); }
 });
+
+test("corrects editor content through its host without making the editor redraw forever", async () => {
+  await worker.evaluate(async () => {
+    await chrome.storage.sync.clear();
+    await chrome.storage.sync.set({ fontSC: "CJ Test Chinese", preserveWebsiteFonts: false,
+      siteOverrides: { "fixture.test": "sc" } });
+  });
+  const page = await context.newPage();
+  try {
+    await page.route("https://fixture.test/editor", (route) => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<html lang="en"><head><style>body{font-family:"Site Latin",sans-serif}</style></head><body><main>
+        <p id="prose">普通中文正文</p><div id="editor" contenteditable="true"></div></main><script>
+        // Like ProseMirror, redraw any paragraph whose attributes were changed.
+        // The cap keeps a regression from hanging the browser.
+        const editor = document.querySelector("#editor");
+        window.redraws = 0;
+        const observer = new MutationObserver((mutations) => {
+          for (const { type, target } of mutations) {
+            if (type !== "attributes" || target === editor || !target.isConnected || window.redraws >= 50) continue;
+            window.redraws++;
+            const next = document.createElement("p");
+            next.textContent = target.textContent;
+            target.replaceWith(next);
+          }
+        });
+        observer.observe(editor, { subtree: true, childList: true, attributes: true, characterData: true });
+      </script></body></html>`
+    }));
+    await page.goto("https://fixture.test/editor");
+    await page.bringToFront();
+    const family = (selector: string) => page.locator(selector).evaluate((element) => getComputedStyle(element).fontFamily);
+    await expect.poll(() => family("#prose")).toContain("CJ Test Chinese");
+    await page.locator("#editor").evaluate((editor) => { editor.innerHTML = "<p>编辑器里的中文</p>"; });
+    await expect.poll(() => family("#editor p")).toContain("CJ Test Chinese");
+    await page.locator("#editor p").evaluate((paragraph) => { paragraph.firstChild!.nodeValue += "继续输入"; });
+    await page.locator("#editor").evaluate((editor) => editor.append(document.createElement("p")));
+    await page.waitForTimeout(500);
+    expect(await family("#editor p:first-child")).toContain("CJ Test Chinese");
+    expect(await page.evaluate(() => (window as unknown as { redraws: number }).redraws)).toBe(0);
+    await page.locator("#editor").evaluate((editor) => { editor.innerHTML = "<p>English only</p>"; });
+    await expect.poll(() => family("#editor")).toBe('"Site Latin", sans-serif');
+  } finally { await page.close(); }
+});
+
+test("keeps an inheriting child corrected when its parent's own text stops being CJK", async () => {
+  await worker.evaluate(async () => {
+    await chrome.storage.sync.clear();
+    await chrome.storage.sync.set({ fontSC: "CJ Test Chinese", preserveWebsiteFonts: false,
+      siteOverrides: { "fixture.test": "sc" } });
+  });
+  const page = await context.newPage();
+  try {
+    await page.route("https://fixture.test/inheriting-child", (route) => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<html lang="en"><body style="font-family:'Site Latin',sans-serif"><main>
+        <p id="parent">父级中文文本<b id="child">loading</b></p></main></body></html>`
+    }));
+    await page.goto("https://fixture.test/inheriting-child");
+    await page.bringToFront();
+    const family = (id: string) => page.locator(id).evaluate((element) => getComputedStyle(element).fontFamily);
+    await expect.poll(() => family("#parent")).toContain("CJ Test Chinese");
+    // A startup or font-loading full scan would mark the child itself and hide the problem.
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await page.waitForTimeout(600);
+    await page.locator("#child").evaluate((element) => { element.firstChild!.nodeValue = "子级中文文本"; });
+    await expect.poll(() => family("#child")).toContain("CJ Test Chinese");
+    await page.waitForTimeout(400);
+    await page.locator("#parent").evaluate((element) => { element.firstChild!.nodeValue = "Only English "; });
+    await expect.poll(() => family("#parent")).toBe('"Site Latin", sans-serif');
+    expect(await family("#child")).toContain("CJ Test Chinese");
+  } finally { await page.close(); }
+});
+
+test("repairs existing text after a website font fails while other text keeps streaming", async () => {
+  await worker.evaluate(async () => {
+    await chrome.storage.sync.clear();
+    await chrome.storage.sync.set({ fontSC: "CJ Test Chinese", preserveWebsiteFonts: true,
+      trustWindowsFonts: false, siteOverrides: { "fixture.test": "sc" } });
+  });
+  const page = await context.newPage();
+  try {
+    await page.route("https://fixture.test/failed-font.woff2", (route) => route.abort());
+    await page.route("https://fixture.test/failed-font", (route) => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<html lang="en"><head><style>@font-face{font-family:"Site CJK";src:url(/failed-font.woff2);unicode-range:U+4E00-9FFF}
+        #prose{font-family:"Site CJK",sans-serif}</style></head><body><main>
+        <p id="prose" style="display:none">网站字体加载失败的正文</p><div id="stream"></div></main></body></html>`
+    }));
+    await page.goto("https://fixture.test/failed-font");
+    await page.bringToFront();
+    await expect.poll(async () => (await currentStatus()).pageVariant).toBe("sc");
+    await page.waitForTimeout(500);
+    const family = () => page.locator("#prose").evaluate((element) => getComputedStyle(element).fontFamily);
+    expect(await family()).not.toContain("CJ Test Chinese");
+    await page.evaluate(() => {
+      setInterval(() => {
+        const next = document.createElement("i");
+        next.textContent = "新增";
+        document.querySelector("#stream")!.append(next);
+      }, 30);
+      document.querySelector<HTMLElement>("#prose")!.style.display = "block";
+    });
+    await expect.poll(() => page.evaluate(() => Array.from(document.fonts)[0]!.status)).toBe("error");
+    await expect.poll(family, { timeout: 5000 }).toContain("CJ Test Chinese");
+  } finally { await page.close(); }
+});

@@ -38,6 +38,7 @@ Use this index to locate an implementation owner. Read [architecture](architectu
 | Behavior | Owner | Start at |
 | --- | --- | --- |
 | Find elements that directly own CJK text | `src/page/candidate-scan.ts` | `collectCandidateElements()`, `addCandidate()` |
+| Style a rich-text editor through its outermost editable element | `src/page/candidate-scan.ts` | `editingHost()` |
 | Detect CJK in a changed subtree | `src/page/candidate-scan.ts` | `subtreeContainsCjk()` |
 | Cross open shadow-root boundaries | `src/page/candidate-scan.ts` | `composedParentElement()`, `closestComposed()`, `isInShadowTree()` |
 | Select configured fonts and calculate per-run font plans | `src/fallback/controller.ts` | `createStyleActions()`, `fontForVariant()` |
