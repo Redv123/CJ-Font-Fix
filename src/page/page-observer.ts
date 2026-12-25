@@ -125,7 +125,8 @@ export class PageObserver {
     // Animations rewrite inline transforms every frame. Only a declaration
     // that can change font-family, directly or through a variable, needs work.
     if (mutation.attributeName === "style" && !this.styleCanAffectFontFamily(mutation)) return false;
-    if (this.containsGlobalStyleNode(mutation.target)) {
+    // An ancestor's attributes do not change a stylesheet nested inside it.
+    if (this.isGlobalStyleNode(mutation.target)) {
       fontSupport.markMetadataDirty();
       updates.requestFullScan();
       return true;
@@ -338,11 +339,16 @@ export class PageObserver {
     detection.appliedFonts = summary.fonts;
   }
 
+  private isGlobalStyleNode(node: Node | null): boolean {
+    return node instanceof Element && !this.dependencies.managedStyles.rules.isStyleNode(node) &&
+      node.matches("style, link[rel~='stylesheet']");
+  }
+
   private containsGlobalStyleNode(node: Node | null): boolean {
     if (!(node instanceof Element)) return false;
     const rules = this.dependencies.managedStyles.rules;
     if (rules.isStyleNode(node)) return false;
-    if (node.matches("style, link[rel~='stylesheet']")) return true;
+    if (this.isGlobalStyleNode(node)) return true;
     return Boolean(node.querySelector?.(`style:not(#${rules.styleId}), link[rel~='stylesheet']`));
   }
 

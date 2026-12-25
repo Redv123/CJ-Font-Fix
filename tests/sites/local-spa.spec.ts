@@ -1914,3 +1914,34 @@ test("repairs existing text after a website font fails while other text keeps st
     await expect.poll(family, { timeout: 5000 }).toContain("CJ Test Chinese");
   } finally { await page.close(); }
 });
+
+test("does not rescan the page when a container holding a stylesheet changes class", async () => {
+  await worker.evaluate(async () => {
+    await chrome.storage.sync.clear();
+    await chrome.storage.sync.set({ fontSC: "CJ Test Chinese", preserveWebsiteFonts: false,
+      siteOverrides: { "fixture.test": "sc" } });
+  });
+  const page = await context.newPage();
+  try {
+    await page.route("https://fixture.test/style-container", (route) => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<html lang="en"><body style="font-family:'Site Latin',sans-serif"><main><p id="prose">普通中文正文</p></main>
+        <div id="widget"><style>.active { font-family: "Widget Active", sans-serif }</style><p id="inside">组件中文</p></div></body></html>`
+    }));
+    await page.goto("https://fixture.test/style-container");
+    await page.bringToFront();
+    const family = (id: string) => page.locator(id).evaluate((element) => getComputedStyle(element).fontFamily);
+    await expect.poll(() => family("#prose")).toContain("CJ Test Chinese");
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await page.waitForTimeout(600);
+    await page.evaluate(() => {
+      Object.assign(window, { proseWrites: 0 });
+      new MutationObserver((changes) => { (window as unknown as { proseWrites: number }).proseWrites += changes.length; })
+        .observe(document.querySelector("#prose")!, { attributes: true });
+      document.querySelector("#widget")!.classList.add("active");
+    });
+    await expect.poll(() => family("#inside")).toContain("Widget Active");
+    expect(await family("#inside")).toContain("CJ Test Chinese");
+    expect(await page.evaluate(() => (window as unknown as { proseWrites: number }).proseWrites)).toBe(0);
+  } finally { await page.close(); }
+});
