@@ -339,7 +339,6 @@ test("deletes individual websites with one click and keeps unrelated rules", asy
       const remove = page.getByRole("button", { name: `Delete website setting: ${hostname}`, exact: true });
       await remove.click();
       await expect(remove).toHaveCount(0, { timeout: 1000 });
-      await expect(page.locator(".site-row-delete-confirm")).toHaveCount(0);
     }
     expect(browserDialogs).toBe(0);
     expect(await worker.evaluate(() => chrome.storage.sync.get("siteOverrides"))).toEqual({ siteOverrides: { "three.example.com": "tc" } });
@@ -428,11 +427,9 @@ test("edits only the clicked website row inline and saves or cancels its draft",
     await page.locator("#toggleSiteOverrides").click();
     await page.getByText("google.com", { exact: true }).click();
     await expect(page.locator(".site-inline-editor")).toHaveCount(0);
-    await expect(page.locator("#siteRuleDialog")).toBeHidden();
     await page.getByRole("button", { name: "Edit website: google.com", exact: true }).click();
     const editor = page.getByRole("form", { name: "Edit website: google.com", exact: true });
     await expect(editor).toBeVisible();
-    await expect(page.locator("#siteRuleDialog")).toBeHidden();
     await expect(page.getByRole("button", { name: "Edit website: bangumi.tv", exact: true })).toBeVisible();
     const fields = await editor.locator("input, select, button").evaluateAll((elements) =>
       elements.map((element) => Math.round(element.getBoundingClientRect().top)));

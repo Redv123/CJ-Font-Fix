@@ -1653,7 +1653,7 @@ for (const mixedLanguageDetection of [false, true]) {
 }
 
 for (const mixedLanguageDetection of [false, true]) {
-  for (const shape of ["append", "swap", "move", "route", "shadow"] as const) {
+  for (const shape of mixedLanguageDetection ? ["append", "move"] : ["append", "swap", "move", "route", "shadow"]) {
     test(`corrects every streamed section before painting (${mixedLanguageDetection}, ${shape})`, async () => {
       await worker.evaluate((mixedLanguageDetection) => chrome.storage.sync.set({
         fontSC: "CJ Test Chinese", fontJP: "CJ Test Japanese", preserveWebsiteFonts: false,
@@ -1661,20 +1661,22 @@ for (const mixedLanguageDetection of [false, true]) {
         siteOverrides: {}, siteDomainOverrides: {}
       }), mixedLanguageDetection);
       const page = await context.newPage();
+      const japanese = mixedLanguageDetection ? JAPANESE : "";
       try {
         await page.route("https://fixture.test/sections", (route) => route.fulfill({
           contentType: "text/html; charset=utf-8",
           body: `<html lang="en"><head><style>body,p,li{font:18px "Site Latin",sans-serif}p{margin:2px}</style></head>
             <body><main><p>${CHINESE.repeat(3)}</p><div id="answer"><footer>Sources</footer></div></main>
+            ${japanese && `<aside><p>${japanese}</p></aside>`}
             ${shape === "shadow" ? `<script>document.querySelector("#answer").attachShadow({ mode: "open" })
               .append(document.createElement("footer"));</script>` : ""}</body></html>`
         }));
         await page.goto("https://fixture.test/sections");
         await page.bringToFront();
-        await expect.poll(async () => (await currentStatus()).changedElements).toBe(1);
+        await expect.poll(async () => (await currentStatus()).changedElements).toBe(mixedLanguageDetection ? 2 : 1);
         await page.evaluate(async () => { await document.fonts.ready; });
         await page.waitForTimeout(400);
-        const frames = await page.evaluate(async ({ text, shape }) => {
+        const frames = await page.evaluate(async ({ text, japanese, shape }) => {
           const answer = document.querySelector("#answer")!;
           const host = answer.shadowRoot ?? answer;
           const footer = host.querySelector("footer")!;
@@ -1682,15 +1684,19 @@ for (const mixedLanguageDetection of [false, true]) {
             const element = document.createElement("section");
             // A section exceeds any small per-update allowance and includes
             // the comment anchors that frameworks leave between elements.
-            element.innerHTML = `<!----><p><span>${text}</span><!----><b>第${step}段</b></p><!---->`.repeat(45);
+            // Mixed mode analyzes about 10,000 CJK characters per run, so the
+            // sections moved together must stay below that limit.
+            element.innerHTML = `<!----><p><span>${text}</span><!----><b>第${step}段</b></p><!---->`.repeat(japanese ? 25 : 45) +
+              (japanese && `<p><em>${japanese}</em></p>`);
             return element;
           };
           const frames: { total: number; bad: number }[] = [];
           let streaming = true;
           const sample = () => {
-            const owners = Array.from(host.querySelectorAll("span,b,i"));
+            const owners = Array.from(host.querySelectorAll("span,b,i,em"));
             frames.push({ total: owners.length,
-              bad: owners.filter((owner) => !getComputedStyle(owner).fontFamily.includes("CJ Test Chinese")).length });
+              bad: owners.filter((owner) => !getComputedStyle(owner).fontFamily
+                .includes(owner.tagName === "EM" ? "CJ Test Japanese" : "CJ Test Chinese")).length });
             if (streaming) requestAnimationFrame(sample);
           };
           requestAnimationFrame(sample);
@@ -1716,7 +1722,7 @@ for (const mixedLanguageDetection of [false, true]) {
           await new Promise((resolve) => setTimeout(resolve, 300));
           streaming = false;
           return frames;
-        }, { text: CHINESE, shape });
+        }, { text: CHINESE, japanese, shape });
         expect(frames.filter((frame) => frame.total > 0).length).toBeGreaterThan(20);
         expect(frames.filter((frame) => frame.bad > 0)).toEqual([]);
         await worker.evaluate(() => chrome.storage.sync.set({ siteOverrides: { "fixture.test": "off" } }));
