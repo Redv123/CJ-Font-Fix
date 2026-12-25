@@ -1,4 +1,4 @@
-import { addCandidate, CJK_TEXT_RE, closestComposed } from "../page/candidate-scan";
+import { addCandidate, CJK_TEXT_RE, closestComposed, hasDirectCjkText } from "../page/candidate-scan";
 import { isVariant, langToVariant } from "../language/tags";
 import {
   hasStrongChineseJapaneseMix,
@@ -31,8 +31,8 @@ export class MixedLanguage {
   private readonly attribute = "data-cjk-fallback-local";
   private readonly wrappers = new Set<HTMLSpanElement>();
   private pageActive = false;
-  private localVariants = new WeakMap<HTMLElement, Variant>();
-  private variants = new Set<Variant>();
+  // Choices outlive partial runs, which revisit only the changed elements.
+  private readonly localVariants = new Map<HTMLElement, Variant>();
 
   constructor(
     private readonly managedStyles: ManagedStyles,
@@ -40,7 +40,11 @@ export class MixedLanguage {
   ) {}
 
   get detectedVariants(): ReadonlySet<Variant> {
-    return this.variants;
+    const variants = new Set<Variant>();
+    for (const [element, variant] of this.localVariants) {
+      if (element.isConnected && hasDirectCjkText(element)) variants.add(variant);
+    }
+    return variants;
   }
 
   get isActive(): boolean {
@@ -57,7 +61,7 @@ export class MixedLanguage {
   restoreAll(): void {
     for (const wrapper of Array.from(this.wrappers)) this.restoreWrapper(wrapper);
     this.pageActive = false;
-    this.resetRunState();
+    this.localVariants.clear();
   }
 
   /** A removed peer can change the local choice of its unchanged successor. */
@@ -80,13 +84,18 @@ export class MixedLanguage {
     eligible: boolean,
     changedSources: readonly HTMLElement[] = []
   ): void {
-    this.resetRunState();
     if (!eligible) {
       this.restoreAll();
       return;
     }
 
-    if (!fullScan) this.includeNeighborDependents(candidates, changedSources);
+    if (fullScan) this.localVariants.clear();
+    else {
+      this.includeNeighborDependents(candidates, changedSources);
+      for (const element of this.localVariants.keys()) {
+        if (!element.isConnected || candidates.has(element)) this.localVariants.delete(element);
+      }
+    }
 
     // Candidate collection already visits the DOM. Reuse those direct text
     // nodes and cap the sample so the experiment does not add a body-wide pass.
@@ -111,11 +120,6 @@ export class MixedLanguage {
       if (!element.isConnected) continue;
       this.applySegments(element, directSegments, candidates, pageVariant);
     }
-  }
-
-  private resetRunState(): void {
-    this.localVariants = new WeakMap();
-    this.variants = new Set();
   }
 
   /** Revisit only the next sibling whose decision may depend on changed text. */
@@ -324,7 +328,6 @@ export class MixedLanguage {
       element.setAttribute(this.attribute, variant);
     }
     this.localVariants.set(element, variant);
-    this.variants.add(variant);
     candidates?.add(element);
   }
 

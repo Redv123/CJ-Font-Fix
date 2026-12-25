@@ -1640,6 +1640,10 @@ for (const mixedLanguageDetection of [false, true]) {
         expect(frames.length).toBeGreaterThan(20);
         expect(frames.every((frame) => frame.visible > 0)).toBe(true);
         expect(frames.filter((frame) => frame.bad > 0)).toEqual([]);
+        if (mixedLanguageDetection) {
+          // Partial runs must not forget the untouched Japanese passages.
+          expect((await currentStatus()).detectedVariants).toEqual(expect.arrayContaining(["sc", "jp"]));
+        }
         await worker.evaluate(() => chrome.storage.sync.set({ siteOverrides: { "fixture.test": "off" } }));
         await expect.poll(() => page.locator("#answer p").first().evaluate((e) => getComputedStyle(e).fontFamily))
           .not.toContain("CJ Test Chinese");

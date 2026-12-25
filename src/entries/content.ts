@@ -140,10 +140,7 @@ function startContentApplication(): void {
         detection.appliedFonts = result.fonts;
         passes++;
       } while (!interactionUpdate && (rerunRequested || updates.hasWork) && passes < 2);
-      const inUse = settings.simpleMode
-        ? Boolean(simpleMode.appliedLang)
-        : (detection.changedElements || 0) > 0;
-      reportActionState(inUse);
+      reportActionState();
       scheduleAgain = rerunRequested || updates.hasWork;
     } finally {
       lastRunAt = Date.now();
@@ -210,8 +207,11 @@ function startContentApplication(): void {
     });
   });
 
-  function reportActionState(inUse: boolean): void {
+  function reportActionState(): void {
     if (window !== window.top) return;
+    const inUse = settings.simpleMode
+      ? Boolean(simpleMode.appliedLang)
+      : (detection.changedElements || 0) > 0;
     const message: ActionStateMessage = { type: "setActionState", inUse };
     try {
       void chrome.runtime.sendMessage(message).catch(() => undefined);
@@ -318,6 +318,12 @@ function startContentApplication(): void {
     if (settings.simpleMode || !settings.dynamicDetection) return;
     updates.requestFullScan(true);
     requestRunForQueuedWork();
+  });
+
+  // Returning through the back/forward cache resets the tab's icon while this
+  // page keeps its corrections and has no other reason to run.
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) reportActionState();
   });
 
   (async () => {
