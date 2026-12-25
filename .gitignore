@@ -7,3 +7,4 @@ playwright-report/
 .codex/
 skills-lock.json
 .local-test-data/
+.claude/
