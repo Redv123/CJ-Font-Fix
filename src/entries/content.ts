@@ -171,9 +171,11 @@ function startContentApplication(): void {
     if (settings.simpleMode || !settings.dynamicDetection || !detection.variant ||
         (settings.preserveWebsiteFonts && !installedFontsLoaded) ||
         fallbackController.leavesPageToBrowser(detection)) return;
-    const elements = updates.takeNewTextOwners((element) => managedStyles.has(element));
-    if (!elements.length) return;
-    const result = fallbackController.apply({ detection, fullScan: false, elements });
+    const newOwners = updates.takeNewTextOwners(
+      (element) => managedStyles.has(element), settings.mixedLanguageDetection
+    );
+    if (!newOwners.length) return;
+    const result = fallbackController.apply({ detection, fullScan: false, newOwners });
     detection.changedElements = result.count;
     detection.appliedVariants = result.variants;
     detection.appliedFonts = result.fonts;

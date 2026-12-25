@@ -88,9 +88,9 @@ export function collectCandidateElements(
   });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (node.nodeType === Node.TEXT_NODE) {
-      // The walker already confirmed CJK in this owner's direct text.
-      const owner = node.parentElement;
-      if (canAddCandidate(candidates, owner)) candidates.add(owner);
+      // The root was checked above and the walker rejects excluded subtrees, so
+      // this owner is known to be eligible body text.
+      if (node.parentElement instanceof HTMLElement) candidates.add(node.parentElement);
       continue;
     }
     if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) addCandidate(candidates, node);

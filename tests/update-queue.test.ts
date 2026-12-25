@@ -108,7 +108,7 @@ describe("small updates after interaction", () => {
   };
   const addRoot = (queue: UpdateQueue, element: TestHTMLElement) => queue.queueRoot(element as unknown as Node, true);
 
-  it("takes every new text owner regardless of size and retains the root scan", () => {
+  it("takes every new text owner regardless of size without queuing the same subtree again", () => {
     const body = browserTree();
     installWalker();
     const container = childOf(body);
@@ -117,9 +117,33 @@ describe("small updates after interaction", () => {
     const queue = new UpdateQueue();
     queue.consume();
     addRoot(queue, container);
-    expect(queue.takeNewTextOwners(() => false)).toEqual(paragraphs);
-    expect(queue.takeNewTextOwners(() => false)).toEqual([]);
+    expect(queue.takeNewTextOwners(() => false, false)).toEqual(paragraphs);
+    expect(queue.takeNewTextOwners(() => false, false)).toEqual([]);
+    expect(queue.consume().roots).toEqual([]);
+  });
+
+  it("keeps the scan when mixed detection or managed content can change the result", () => {
+    const body = browserTree();
+    installWalker();
+    const parent = childOf(body);
+    const container = childOf(parent);
+    const known = childOf(container);
+    const fresh = childOf(container);
+    addText(known, "已经修正的回复");
+    addText(fresh, "新的中文回复");
+    const queue = new UpdateQueue();
+    queue.consume();
+    addRoot(queue, container);
+    expect(queue.takeNewTextOwners(() => false, true)).toEqual([known, fresh]);
     expect(queue.consume().roots).toEqual([container]);
+    for (const managed of [known, parent]) {
+      addRoot(queue, container);
+      queue.takeNewTextOwners((element) => element === managed as unknown as HTMLElement, false);
+      expect(queue.consume().roots).toEqual([container]);
+    }
+    queue.queueElement(fresh as unknown as Node, true);
+    queue.takeNewTextOwners((element) => element === parent as unknown as HTMLElement, false);
+    expect(queue.consume().elements).toEqual([fresh]);
   });
 
   it("takes fresh direct text without consuming surrounding updates", () => {
@@ -132,7 +156,7 @@ describe("small updates after interaction", () => {
     queue.consume();
     queueRoot(queue, unrelated);
     queue.queueElement(paragraph as unknown as Node, true);
-    expect(queue.takeNewTextOwners(() => false)).toEqual([paragraph]);
+    expect(queue.takeNewTextOwners(() => false, false)).toEqual([paragraph]);
     expect(queue.consume()).toMatchObject({ roots: [unrelated], elements: [] });
   });
 
@@ -144,13 +168,13 @@ describe("small updates after interaction", () => {
     const queue = new UpdateQueue();
     queue.consume();
     addRoot(queue, paragraph);
-    expect(queue.takeNewTextOwners(() => false)).toEqual([]);
+    expect(queue.takeNewTextOwners(() => false, false)).toEqual([]);
     text.nodeValue = "新的中文回复";
     addRoot(queue, paragraph);
-    expect(queue.takeNewTextOwners(() => true)).toEqual([]);
+    expect(queue.takeNewTextOwners(() => true, false)).toEqual([]);
     addRoot(queue, paragraph);
     paragraph.isConnected = false;
-    expect(queue.takeNewTextOwners(() => false)).toEqual([]);
+    expect(queue.takeNewTextOwners(() => false, false)).toEqual([]);
   });
 
   it("still offers new text while a full scan or language detection is pending", () => {
@@ -165,7 +189,7 @@ describe("small updates after interaction", () => {
     addRoot(queue, before);
     queue.requestFullScan(true);
     addRoot(queue, after);
-    expect(queue.takeNewTextOwners(() => false)).toEqual([before, after]);
+    expect(queue.takeNewTextOwners(() => false, false)).toEqual([before, after]);
     expect(queue.consume()).toEqual({ fullScan: true, redetectLanguage: true, roots: [], elements: [] });
   });
 

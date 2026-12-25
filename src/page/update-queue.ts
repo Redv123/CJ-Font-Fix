@@ -91,25 +91,46 @@ export class UpdateQueue {
   /**
    * Take every unmanaged text owner that appeared since the last call. All of
    * it is about to be painted, so there is no size limit: an owner left for the
-   * scheduler would be visibly shown in the website's font first. The queued
-   * scans stay in place for work beyond the new text itself.
+   * scheduler would be visibly shown in the website's font first.
+   *
+   * Added subtrees handled completely here also leave the scheduled queue. They
+   * stay when `keepScans` is set, or when managed content in or above them can
+   * change what the new owners inherit once the queue is processed.
    */
-  takeNewTextOwners(isManaged: (element: HTMLElement) => boolean): HTMLElement[] {
-    const owners = new Set<HTMLElement>();
+  takeNewTextOwners(isManaged: (element: HTMLElement) => boolean, keepScans: boolean): HTMLElement[] {
+    const fresh = new Set<HTMLElement>();
+    const settledRoots = new Set<HTMLElement>();
     for (const root of this.newTextRoots) {
-      if (root.isConnected && !this.hasQueuedAncestor(root, false, this.newTextRoots)) {
-        collectCandidateElements(root, owners);
+      if (!root.isConnected || this.hasQueuedAncestor(root, false, this.newTextRoots)) continue;
+      let settled = !keepScans && !this.hasManagedAncestor(root, isManaged);
+      for (const owner of collectCandidateElements(root)) {
+        if (isManaged(owner)) settled = false;
+        else fresh.add(owner);
+      }
+      if (settled) settledRoots.add(root);
+    }
+    if (settledRoots.size) {
+      for (const root of this.newTextRoots) {
+        if (this.hasQueuedAncestor(root, true, settledRoots)) this.roots.delete(root);
       }
     }
     for (const element of this.newTextOwners) {
       // A streamed owner is usually corrected already; skip rereading its text.
-      if (element.isConnected && !isManaged(element)) addCandidate(owners, element);
+      if (element.isConnected && !isManaged(element)) addCandidate(fresh, element);
     }
     this.newTextRoots.clear();
     this.newTextOwners.clear();
-    const fresh = Array.from(owners).filter((element) => !isManaged(element));
-    for (const element of fresh) this.elements.delete(element);
-    return fresh;
+    for (const element of fresh) {
+      if (this.elements.has(element) && !this.hasManagedAncestor(element, isManaged)) this.elements.delete(element);
+    }
+    return Array.from(fresh);
+  }
+
+  private hasManagedAncestor(element: HTMLElement, isManaged: (element: HTMLElement) => boolean): boolean {
+    for (let current = composedParentElement(element); current; current = composedParentElement(current)) {
+      if (isManaged(current as HTMLElement)) return true;
+    }
+    return false;
   }
 
   requestFullScan(redetectLanguage = false): void {

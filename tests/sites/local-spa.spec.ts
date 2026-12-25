@@ -1723,6 +1723,41 @@ for (const mixedLanguageDetection of [false, true]) {
   }
 }
 
+test("keeps text corrected when its former owner becomes only a wrapper", async () => {
+  await worker.evaluate(() => chrome.storage.sync.set({
+    fontSC: "CJ Test Chinese", preserveWebsiteFonts: false, simpleMode: false, dynamicDetection: true,
+    mixedLanguageDetection: false, siteOverrides: { "fixture.test": "sc" }, siteDomainOverrides: {}
+  }));
+  const page = await context.newPage();
+  try {
+    await page.route("https://fixture.test/rewrapped", (route) => route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<html lang="en"><head><style>body{font-family:"Site Latin",sans-serif}</style></head><body><main>
+        <p id="added">原先的中文正文</p><p id="existing">原先的中文正文<span></span></p></main></body></html>`
+    }));
+    await page.goto("https://fixture.test/rewrapped");
+    await page.bringToFront();
+    await expect.poll(async () => (await currentStatus()).changedElements).toBe(2);
+    await page.waitForTimeout(400);
+    const bad = await page.evaluate(async () => {
+      document.querySelector("#added")!.innerHTML = "<span>重新包装的中文正文</span>";
+      const existing = document.querySelector("#existing")!;
+      existing.firstChild!.remove();
+      existing.querySelector("span")!.textContent = "重新包装的中文正文";
+      let bad = 0;
+      const end = performance.now() + 600;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        for (const span of document.querySelectorAll("span")) {
+          if (!getComputedStyle(span).fontFamily.includes("CJ Test Chinese")) bad++;
+        }
+      }
+      return bad;
+    });
+    expect(bad).toBe(0);
+  } finally { await page.close(); }
+});
+
 test("does not transfer replacement fonts across unaffected siblings, empty parents, or non-CJK shadow replacements", async () => {
   await worker.evaluate(() => chrome.storage.sync.set({
     fontSC: "CJ Test Chinese", fontSCSerif: "CJ Test Serif", preserveWebsiteFonts: false,

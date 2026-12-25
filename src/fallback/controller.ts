@@ -21,6 +21,8 @@ export interface FallbackRun {
   fullScan: boolean;
   roots?: HTMLElement[];
   elements?: HTMLElement[];
+  /** Unmanaged owners already confirmed to have eligible direct CJK text. */
+  newOwners?: HTMLElement[];
 }
 
 /**
@@ -62,7 +64,8 @@ export class FallbackController {
     detection,
     fullScan,
     roots = [],
-    elements = []
+    elements = [],
+    newOwners = []
   }: FallbackRun): ManagedSummary {
     const pageVariant = detection.variant;
     const settings = this.getSettings();
@@ -88,7 +91,8 @@ export class FallbackController {
     }
 
     const candidates = this.collectCandidates(fullScan, roots, elements);
-    this.mixedLanguage.prepare(candidates, fullScan, pageVariant, mixedEligible, [...roots, ...elements]);
+    for (const owner of newOwners) candidates.add(owner);
+    this.mixedLanguage.prepare(candidates, fullScan, pageVariant, mixedEligible, [...roots, ...elements, ...newOwners]);
     const elementLanguage = new ElementLanguage(settings, this.classifyChinese);
     const affected = this.managedStyles.affected(fullScan, roots, elements);
     const entries = this.resolveEntries(
